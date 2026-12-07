@@ -101,10 +101,10 @@ export function App() {
     <div className="max-w-4xl mx-auto py-12 px-4 space-y-8">
       <header>
         <h1 className="text-3xl font-bold tracking-tight text-slate-900">
-          Arabic to English Subtitles
+          KAOL: Quranic Recitation Video Editor
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          High-accuracy speech recognition, precise forced alignment, and contextual translation.
+          Detects the recited ayahs, overlays Mushaf text with its English translation, and exports an MP4.
         </p>
       </header>
 
@@ -114,7 +114,7 @@ export function App() {
           <div className="pb-4 border-b border-slate-100 mb-6">
             <h2 className="text-lg font-semibold text-slate-800">Media Upload (Phase 5)</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Select or drop Arabic audio/video to create an authoritative transcription job
+              Select or drop a recitation video to start ayah detection
             </p>
           </div>
 

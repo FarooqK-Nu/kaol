@@ -1,0 +1,5 @@
+{
+  "id": "seg_000004", "kind": "ayah", "surah": 115, "ayah": 1, "ayahKey": "115:1", "pageNumber": 604,
+  "glyphRuns": [{ "pageNumber": 604, "glyphs": "ﱁ ﱂ" }], "qpcV2Glyphs": "ﱁ ﱂ",
+  "englishText": "Text.", "startMs": 1000, "endMs": 5000, "confidence": 0.91
+}

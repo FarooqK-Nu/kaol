@@ -24,12 +24,14 @@ build/
 .env.local
 *.local
 
-# Local job processing storage (temporary media & artifacts)
+# Local runtime data (job workspaces, built Quran assets)
 data/jobs/
 data/temp/
+data/quran/
 
 # IDE & OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+porting.md

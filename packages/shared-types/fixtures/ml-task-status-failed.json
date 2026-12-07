@@ -1,0 +1,9 @@
+{
+  "stage": "transcribing",
+  "error": {
+    "code": "ASR_FAILED",
+    "message": "Speech recognition failed.",
+    "stage": "transcribing",
+    "retryable": true
+  }
+}

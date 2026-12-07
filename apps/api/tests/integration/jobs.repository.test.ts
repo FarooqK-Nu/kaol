@@ -39,9 +39,9 @@ describe("JobRepository and JobsService Integration", () => {
     expect(job?.status).toBe("queued");
   });
 
-  it("rejects an invalid state transition from queued to completed", async () => {
+  it("rejects an invalid state transition from queued to ready_for_review", async () => {
     expect(async () => {
-      await jobsService.transitionJobStatus(testJobId, "completed");
+      await jobsService.transitionJobStatus(testJobId, "ready_for_review");
     }).toThrow(InvalidJobTransitionError);
   });
 
@@ -57,14 +57,14 @@ describe("JobRepository and JobsService Integration", () => {
     const artifact = await artifactRepository.createArtifact({
       id: testArtifactId,
       jobId: testJobId,
-      type: "srt",
-      filename: "subtitles.srt",
+      type: "legacy",
+      filename: "legacy.bin",
       createdAt: new Date(),
     });
 
     expect(artifact.id).toBe(testArtifactId);
     expect(artifact.jobId).toBe(testJobId);
-    expect(artifact.type).toBe("srt");
+    expect(artifact.type).toBe("legacy");
 
     const jobArtifacts = await artifactRepository.getArtifactsByJobId(testJobId);
     expect(jobArtifacts.length).toBeGreaterThanOrEqual(1);

@@ -1,0 +1,17 @@
+{
+  "exportId": "exp_456",
+  "jobId": "job_123",
+  "status": "completed",
+  "timelineRevision": 3,
+  "artifact": {
+    "filename": "kaol-job_123-exp_456.mp4",
+    "mimeType": "video/mp4",
+    "sizeBytes": 48211773,
+    "durationMs": 154820,
+    "width": 1080,
+    "height": 1920
+  },
+  "error": null,
+  "createdAt": "2026-12-07T10:05:00.000Z",
+  "updatedAt": "2026-12-07T10:08:10.000Z"
+}

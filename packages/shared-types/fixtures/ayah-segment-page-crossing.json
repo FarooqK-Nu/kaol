@@ -1,0 +1,17 @@
+{
+  "id": "seg_000007",
+  "kind": "ayah",
+  "surah": 2,
+  "ayah": 5,
+  "ayahKey": "2:5",
+  "pageNumber": 2,
+  "glyphRuns": [
+    { "pageNumber": 2, "glyphs": "ﱑ ﱒ ﱓ" },
+    { "pageNumber": 3, "glyphs": "ﱔ ﱕ" }
+  ],
+  "qpcV2Glyphs": "ﱑ ﱒ ﱓﱔ ﱕ",
+  "englishText": "Those are upon [right] guidance from their Lord, and it is those who are the successful.",
+  "startMs": 30000,
+  "endMs": 36500,
+  "confidence": 0.84
+}

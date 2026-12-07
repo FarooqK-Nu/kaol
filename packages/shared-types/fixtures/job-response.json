@@ -1,8 +1,23 @@
 {
   "jobId": "job_123",
-  "status": "translating",
-  "progress": {
-    "stage": "translating"
+  "status": "ready_for_review",
+  "progress": { "stage": "ready_for_review" },
+  "surahHint": 56,
+  "media": {
+    "durationMs": 154820,
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "container": "mp4",
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "sampleRate": 48000,
+    "channels": 2
   },
-  "error": null
+  "warnings": [
+    { "code": "LOW_CONFIDENCE_SEGMENTS", "message": "Some ayahs were detected with low confidence." }
+  ],
+  "error": null,
+  "createdAt": "2026-12-07T10:00:00.000Z",
+  "updatedAt": "2026-12-07T10:02:30.000Z"
 }

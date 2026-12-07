@@ -68,7 +68,7 @@ Export:        queued → rendering_overlays → encoding → completed   (any �
 | 3 | Database foundation & health | ✅ merged, schema extended in Phase 8 |
 | 4 | Local storage & job workspaces | ✅ merged, reused as is |
 | 5 | Media upload & job creation | ✅ merged, ported in Phase 8 |
-| 6 | Contract port: Quran editor contracts | ⏳ |
+| 6 | Contract port: Quran editor contracts | ✅ done (`farooq/quran-contracts`) |
 | 7 | Local Quran data setup | ⏳ |
 | 8 | Job model port: upload with Surah hint, DB schema | ⏳ |
 | 9 | Queue infrastructure & analysis worker shell | ⏳ |
@@ -147,9 +147,9 @@ Replace the subtitle-era contracts with the Quran editor contracts in TypeScript
 **Testing**: `bun run typecheck`; TS conformance tests; pytest loads every fixture, round-trips camelCase, and rejects invalid ones (overlap, `endMs <= startMs`, surah 115, opacity > 0.9).
 
 **Acceptance**
-- [ ] No old-scope types remain in either language.
-- [ ] Fixtures validate identically in TS and Python.
-- [ ] `apps/api` / `apps/web` compile against the new types (stub-fix the call sites that break).
+- [x] No old-scope types remain in either language.
+- [x] Fixtures validate identically in TS and Python.
+- [x] `apps/api` / `apps/web` compile against the new types (stub-fix the call sites that break).
 
 **Depends on:** 1–5.
 
@@ -213,7 +213,7 @@ Bring the merged upload slice and the DB in line with the new job model.
 
 **Tasks**
 1. Migration: new `jobs` columns (`surah_hint`, `media_metadata`, `detection_reference`, `warnings`), drop `result_reference` / `completed_at`, create `timelines` and `exports`, drop `artifacts`.
-2. New state machine with `ready_for_review` and the redetect edge, plus unit tests.
+2. New state machine with `ready_for_review` and the redetect edge, plus unit tests. **Done early (with Phase 6):** `jobs.transitions.ts` + tests already use the new states. `jobs.service.ts` still writes `result_reference` on `ready_for_review` until this migration adds `detection_reference`. The legacy `artifacts` table/schema is untyped and kept only until this migration drops it.
 3. Parse and validate `surahHint` (1..114) from multipart.
 4. Restrict uploads to video containers.
 5. `SurahSelect` (searchable; "Detect automatically" by default).
