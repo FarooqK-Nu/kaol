@@ -1,1139 +1,760 @@
-# Master Implementation Roadmap: Arabic to English Subtitle Application
+# Master Implementation Roadmap: KAOL — Quranic Recitation Video Editor
 
-This document defines the master, end-to-end implementation roadmap for the Arabic-to-English subtitle web application. It derives directly from the system specifications in [`Docs/`](Docs), establishing an Agile sequence of 19 self-contained, testable, vertical development phases.
+This is the end-to-end implementation roadmap for KAOL after the scope pivot (`porting.md`). It breaks the work into self-contained, testable vertical phases derived from [`Docs/`](Docs).
+
+Phases 1–5 were built for the earlier Arabic→English subtitle scope and are **already merged**. Phase 6 onward ports and extends them for the new scope.
+
+---
+
+## 0. How to Use This Roadmap (read first)
+
+**Do not read every doc for every phase.** Each phase has a **"Read before implementing"** list that names the exact docs and **section numbers** needed. Read only those, plus:
+
+- [`Agents.md`](Agents.md): always (branching, Bun, code-quality rules). It is short.
+- the code the phase touches (see "Files / Modules").
+
+Read [`Context.md`](Docs/Context.md) once, if you have never worked on KAOL; it is a short, non-technical summary. Read [`Architecture.md`](Docs/Architecture.md) §2 (flow diagram) once for orientation. Neither is required again per phase.
+
+Doc map (for lookup only):
+
+| Doc | Topic |
+|---|---|
+| `Docs/Context.md` | product vision, visual style, definition of done |
+| `Docs/Architecture.md` | components, async jobs, states, storage, rules |
+| `Docs/Data_contract.md` | every shared type/contract |
+| `Docs/Backend.md` | Express, Drizzle, BullMQ, API endpoints |
+| `Docs/Frontend.md` | upload, progress, editor, export UI |
+| `Docs/Recitation_detection.md` | audio → VAD → ASR → ayah matching |
+| `Docs/Quran_data.md` | QUL assets, glyph runs, fonts, build script |
+| `Docs/Export.md` | shared overlay renderer, Playwright, FFmpeg export |
+| `Docs/Folder_structure.md` | where files go |
 
 ---
 
 ## 1. Architectural Principles & Implementation Rules
 
-1. **Strict Service Boundaries**:
-   - **Frontend (`apps/web`)**: React + TypeScript + Vite + Tailwind CSS. Owns UI, file selection, stage progress display, error presentation, and `.srt` download. Contains zero ML or media processing logic.
-   - **Backend API (`apps/api`)**: Node.js + Express + TypeScript + Bun + Drizzle ORM. Owns public API, upload validation, PostgreSQL job persistence, BullMQ job queue orchestration, local storage sandboxing, and Python ML service invocation.
-   - **ML Service (`services/ml-service`)**: Python + FastAPI. Owns media probing (`ffprobe`), audio extraction (`ffmpeg`), speech recognition (`faster-whisper`), forced alignment (`whisperx`), word normalization, subtitle segmentation, Arabic-to-English translation (`Helsinki-NLP/opus-mt-ar-en` and benchmarked candidates), and SRT export.
-2. **Package Management**:
-   - All JS/TS package management strictly uses **Bun** (`bun install`, `bun run`).
-   - Do not use npm, pnpm, or yarn.
-3. **Git Branching Strategy**:
-   - Every phase/feature is implemented on an isolated branch formatted `farooq/<feature-name>`.
-   - The initial project foundation phase uses `farooq/scaffolding` (or `farooq/foundation`).
-   - Never commit or merge directly into `main` without Farooq's explicit approval.
-4. **Asynchronous Architecture**:
-   - No HTTP request stays open during media or ML processing.
-   - Work is enqueued to BullMQ (backed by Redis), executed asynchronously, and polled by the frontend via `GET /api/jobs/:jobId`.
-5. **No Fabricated Progress**:
-   - Progress UI is strictly stage-based reflecting the 10 canonical job states. No synthetic percentage progress bars.
-6. **Data Contracts & Traceability**:
-   - Segment and word IDs are immutable application keys (`job_`, `word_`, `seg_`, `artifact_`).
-   - Timestamps are application-controlled floating-point seconds. Translation engines translate text only and have zero authority over IDs or timestamps.
+1. **Service boundaries**
+   - **Frontend (`apps/web`)**: React + TS + Vite + Tailwind. Upload, progress, editor (preview, style, timeline), export. No ML, matching or FFmpeg logic.
+   - **Backend (`apps/api`)**: Express + TS + Bun + Drizzle (PostgreSQL) + BullMQ (Redis). API, job/timeline/export lifecycle, edit validation, media/font serving.
+   - **ML Service (`services/ml-service`)**: FastAPI. FFmpeg, silero-vad, `tarteel-ai/whisper-base-ar-quran`, ayah matching, Playwright overlay rendering, FFmpeg export.
+   - **`packages/ayah-overlay`**: the **only** place overlay layout and styling are defined. Used by both preview and export.
+2. **Quran text is never generated.** Arabic glyphs and the default English come only from the local `data/quran/` dataset. There is no translation model or LLM.
+3. **Recitation is never assumed to be linear.** Repeats and going back are first-class.
+4. **Async everything**: BullMQ queues `analysis` and `export`. PostgreSQL is the source of truth. Polling, never fake percentages.
+5. **Package manager**: Bun only.
+6. **Branches**: one `farooq/<feature-name>` branch per phase. Never commit or merge to `main` without Farooq's approval.
+7. **Contracts**: integer milliseconds, server-owned IDs (`job_`, `seg_`, `exp_`), camelCase JSON, and validation at every boundary.
 
 ---
 
-## 2. Canonical Job Lifecycle & Processing States
-
-The application transitions through the following 10 canonical processing states (or `failed` at any stage):
+## 2. Canonical States
 
 ```text
-queued
-  ↓
-validating_media
-  ↓
-extracting_audio
-  ↓
-transcribing
-  ↓
-aligning
-  ↓
-normalizing
-  ↓
-segmenting
-  ↓
-translating
-  ↓
-exporting
-  ↓
-completed
+Analysis job:  queued → validating_media → extracting_audio → detecting_speech
+               → transcribing → matching_ayahs → ready_for_review
+               (any → failed; ready_for_review|failed → queued via redetect only)
+
+Export:        queued → rendering_overlays → encoding → completed   (any → failed)
 ```
 
 ---
 
-## 3. Phased Implementation Roadmap
+## 3. Phase Status Overview
+
+| # | Phase | Status |
+|---|---|---|
+| 1 | Monorepo foundation & scaffolding | ✅ merged |
+| 2 | Shared contracts (old scope) | ✅ merged, **replaced by Phase 6** |
+| 3 | Database foundation & health | ✅ merged, schema extended in Phase 8 |
+| 4 | Local storage & job workspaces | ✅ merged, reused as is |
+| 5 | Media upload & job creation | ✅ merged, ported in Phase 8 |
+| 6 | Contract port: Quran editor contracts | ⏳ |
+| 7 | Local Quran data setup | ⏳ |
+| 8 | Job model port: upload with Surah hint, DB schema | ⏳ |
+| 9 | Queue infrastructure & analysis worker shell | ⏳ |
+| 10 | Analysis progress polling UI | ⏳ |
+| 11 | ML service foundation & Node↔Python bridge | ⏳ |
+| 12 | Media validation & audio extraction | ⏳ |
+| 13 | VAD speech regions | ⏳ |
+| 14 | Quranic ASR & timestamps | ⏳ |
+| 15 | Non-linear ayah matching | ⏳ |
+| 16 | Detection persistence, timeline API & re-detect | ⏳ |
+| 17 | `packages/ayah-overlay` shared renderer | ⏳ |
+| 18 | Media streaming, fonts & surah endpoints | ⏳ |
+| 19 | Editor: synced preview & style panel | ⏳ |
+| 20 | Timeline editing & saving | ⏳ |
+| 21 | Export rendering (Playwright PNGs) | ⏳ |
+| 22 | FFmpeg composition, export API & export UI | ⏳ |
+| 23 | Error boundaries, cleanup & job deletion | ⏳ |
+| 24 | Detection evaluation & threshold tuning | ⏳ |
+| 25 | End-to-end verification | ⏳ |
 
 ---
 
-### Phase 1 — Monorepo Foundation & Scaffolding
+## 4. Completed Phases (1–5)
 
-**Objective**  
-Establish the Bun monorepo workspace containing `apps/web`, `apps/api`, `services/ml-service`, and `packages/shared-types`, accompanied by Docker Compose for local PostgreSQL and Redis.
+These are kept for history. Do not redo them; later phases port them where noted.
 
-**Why this phase exists**  
-Establishes clean repository boundaries, workspace linkages, shared TypeScript configs, and reproducible containerized infrastructure before writing application logic.
+### Phase 1 — Monorepo Foundation & Scaffolding ✅
+Bun workspaces (`apps/*`, `packages/*`), strict TS config, ESLint 9, Docker Compose (PostgreSQL 16, Redis 7), Python 3.11 venv for `services/ml-service`, `scripts/check-env.ps1`. Ports: api 3000, web 5173, ml 8000.
+*Carry-over:* `check-env.ps1` must additionally check FFmpeg/ffprobe and, later, Playwright Chromium (Phase 21).
 
-**Scope**
-- Root: `package.json` (workspaces), `bun.lockb`, `.gitignore`, `docker-compose.yml` (PostgreSQL 16, Redis 7).
-- Git branch: `farooq/scaffolding`.
-- TypeScript: root `tsconfig.json` with strict type checking and workspace path references.
-- Python: virtual environment (`.venv`), base `pyproject.toml` or `requirements.txt` for `services/ml-service`.
+### Phase 2 — Shared Data Contracts (old scope) ✅ → superseded
+Built `words`, `segments`, `transcript`, `translations` and `artifacts` contracts plus Pydantic mirrors and fixtures. **Phase 6 removes them** and introduces the Quran editor contracts.
 
-**Files / Modules Likely Affected**
-- `package.json`
-- `docker-compose.yml`
-- `.gitignore`
-- `tsconfig.json`
-- `apps/web/package.json`
-- `apps/api/package.json`
-- `packages/shared-types/package.json`
-- `services/ml-service/requirements.txt`
+### Phase 3 — Database Foundation & Health ✅
+Drizzle client, `jobs` and `artifacts` tables, migrations, `JobRepository`, `GET /api/health` (DB + Redis).
+*Carry-over:* Phase 8 replaces `artifacts` with `timelines` + `exports` and changes `jobs` columns.
 
-**Implementation Tasks**
-1. Initialize Bun monorepo configuration with workspaces for `apps/*` and `packages/*`.
-2. Author root `docker-compose.yml` defining `postgres` (port 5432) with a persistent volume and `redis` (port 6379).
-3. Setup shared base `tsconfig.json` enforcing strict null checks and ESNext target.
-4. Setup Python virtual environment in `services/ml-service` with pinned development dependencies.
-5. Create repository scripts (`scripts/run-local.ps1` or commands in root `package.json`).
+### Phase 4 — Local Storage & Job Workspaces ✅
+`StorageService` / `LocalStorageService` (traversal-safe, `createJobWorkspace`, `saveStream`, `cleanupJob`), Python `JobWorkspace`. Upload is stored as `data/jobs/{jobId}/input.<ext>`. Reused unchanged. Phase 16/22 add `detection.json` and `exports/{exportId}/` paths.
 
-**Contracts / Interfaces Introduced**
-- Monorepo package references (`@kaol/shared-types`).
-- Service port assignments:
-  - `apps/api`: `http://localhost:3000`
-  - `apps/web`: `http://localhost:5173`
-  - `services/ml-service`: `http://localhost:8000`
-  - PostgreSQL: `localhost:5432`
-  - Redis: `localhost:6379`
-
-**Testing / Verification**
-- Run `bun install` at root: resolves and links all workspace packages cleanly without warnings.
-- Run `docker compose up -d`: PostgreSQL responds to `pg_isready -h localhost -p 5432`, and Redis responds to `redis-cli ping` with `PONG`.
-- Verify Python virtual environment activates and imports core standard libraries.
-
-**Acceptance Criteria**
-- [ ] Monorepo workspace is configured and `bun install` completes without errors.
-- [ ] PostgreSQL and Redis run locally via Docker Compose.
-- [ ] Work is committed to branch `farooq/scaffolding`.
-
-**Dependencies**  
-None.
+### Phase 5 — Media Upload & Job Creation ✅
+`POST /api/jobs` multipart streaming upload, size/extension validation, `job_` IDs, `MediaDropzone` / `UploadForm`.
+*Carry-over:* Phase 8 adds `surahHint`, restricts input to **video** containers, and updates job states.
 
 ---
 
-### Phase 2 — Shared Data Contracts & Types
-
-**Objective**  
-Define the project-owned TypeScript types in `packages/shared-types` and corresponding Pydantic schemas in `services/ml-service/app/schemas/`.
-
-**Why this phase exists**  
-Establishes the single source of truth for cross-language data contracts between React, Node.js, and Python ML Service before building API routes or storage logic.
-
-**Scope**
-- TypeScript (`packages/shared-types`): `jobs.ts`, `words.ts`, `segments.ts`, `translations.ts`, `artifacts.ts`, `errors.ts`.
-- Python (`services/ml-service/app/schemas/`): `job.py`, `word.py`, `segment.py`, `translation.py`, `artifact.py`, `errors.py`.
-
-**Files / Modules Likely Affected**
-- `packages/shared-types/src/index.ts`
-- `packages/shared-types/src/jobs.ts`
-- `packages/shared-types/src/words.ts`
-- `packages/shared-types/src/segments.ts`
-- `packages/shared-types/src/translations.ts`
-- `packages/shared-types/src/artifacts.ts`
-- `packages/shared-types/src/errors.ts`
-- `services/ml-service/app/schemas/*`
-
-**Implementation Tasks**
-1. Implement canonical `JobStatus` union:
-   `queued | validating_media | extracting_audio | transcribing | aligning | normalizing | segmenting | translating | exporting | completed | failed`.
-2. Implement `CanonicalWord` model (`id`, `textRaw`, `textNormalized`, `start`, `end`, `asrProbability`, `timingSource`, `alignmentStatus`, `sourceSegmentId`).
-3. Implement `SubtitleSegment` model (`id`, `sequence`, `start`, `end`, `duration`, `arabic`, `wordIds`, `timingQuality`, `averageAsrProbability`).
-4. Implement translation input/output contracts (`id`, `arabic` -> `id`, `english`).
-5. Implement `TranslatedSegment` model (merging English translation onto original segment timestamps).
-6. Implement public error schema: `{ error: { code: string, message: string } }`.
-7. Mirror schemas in Python Pydantic with snake_case internal fields and camelCase aliases for boundary serialization.
-
-**Contracts / Interfaces Introduced**
-- Public JSON uses `camelCase`; internal Python uses `snake_case`.
-- Timestamps are floating-point seconds (`start >= 0`, `end > start`).
-- Explicit ID prefixes: `job_`, `word_`, `seg_`, `artifact_`.
-
-**Testing / Verification**
-- Unit test in `packages/shared-types` compiling types (`tsc --noEmit`).
-- Unit tests in `services/ml-service` validating Pydantic models against sample JSON fixtures from [`Data_contract.md`](Docs/Data_contract.md).
-
-**Acceptance Criteria**
-- [ ] TypeScript types compile without errors.
-- [ ] Pydantic models successfully deserialize camelCase JSON fixtures and serialize with identical keys.
-- [ ] ID prefix constraints and non-negative timestamp validations are enforced.
-
-**Dependencies**  
-Phase 1.
+## 5. Remaining Phases
 
 ---
 
-### Phase 3 — Database Foundation & Health Infrastructure
+### Phase 6 — Contract Port: Quran Editor Contracts
 
-**Objective**  
-Configure PostgreSQL persistence in `apps/api` using Drizzle ORM, create database migrations for `jobs` and `artifacts`, and provide system health check endpoints.
+**Branch:** `farooq/quran-contracts`
 
-**Why this phase exists**  
-Sets up metadata persistence and health monitoring so subsequent vertical slices can reliably save and inspect job state transitions.
+**Read before implementing**
+- `Data_contract.md`: **all** (this phase *is* the contract)
+- `Folder_structure.md`: §3 (shared-types layout), §7 (only the `schemas/` line)
 
-**Scope**
-- Backend: Express app initialization, Drizzle ORM configuration, schema definitions (`jobs`, `artifacts`), migrations script, health route (`GET /api/health`).
-- Frontend: Minimal React shell confirming backend API connectivity.
+**Objective**
+Replace the subtitle-era contracts with the Quran editor contracts in TypeScript and Pydantic, plus fixtures.
 
-**Files / Modules Likely Affected**
-- `apps/api/src/main.ts`
-- `apps/api/src/config/env.ts`
-- `apps/api/src/database/schema/jobs.ts`
-- `apps/api/src/database/schema/artifacts.ts`
-- `apps/api/src/database/client/db.ts`
-- `apps/api/src/database/drizzle.config.ts`
-- `apps/api/src/modules/health/health.controller.ts`
-- `apps/web/src/App.tsx`
+**Files / Modules**
+- `packages/shared-types/src/*` (new: `quran.ts`, `ayah-segments.ts`, `timeline.ts`, `exports.ts`, `ml.ts`; rewrite `jobs.ts`, `media.ts`, `errors.ts`; delete `words.ts`, `segments.ts`, `transcript.ts`, `translations.ts`, `artifacts.ts`)
+- `packages/shared-types/fixtures/*`, `tests/conformance.test.ts`
+- `services/ml-service/app/schemas/*` (mirror; delete word/segment/transcript/translation/artifact)
 
-**Implementation Tasks**
-1. Define Drizzle schema for `jobs` (`id`, `status`, `source_filename`, `source_media_reference`, `result_reference`, `error_code`, `error_message`, `created_at`, `updated_at`, `completed_at`).
-2. Define Drizzle schema for `artifacts` (`id`, `job_id`, `type`, `filename`, `created_at`).
-3. Generate and run Drizzle migrations against PostgreSQL.
-4. Implement `JobRepository` with atomic `createJob`, `updateJobStatus`, and `getJobById` methods.
-5. Implement `GET /api/health` checking database query execution and Redis ping.
-6. Connect minimal React frontend to query `GET /api/health` on mount and display status.
+**Tasks**
+1. Implement `JobStatus`, `JobResponse`, `JobCreateInput`, `RedetectInput`, `JobWarning`, `MediaMetadata` (ms, width/height/fps).
+2. Implement `GlyphRun`, `AyahSegmentKind`, `AyahSegment`, `QuranDetectionResult` (schemaVersion `"2.0"`), `SurahMeta`.
+3. Implement `VisualStyleSettings` + `DEFAULT_VISUAL_STYLE`, `Timeline`, `TimelineUpdateInput`.
+4. Implement `ExportStatus`, `ExportJobInput`, `ExportJobResponse`, `ExportArtifact`, `AnalyzeRequest`, `RenderExportRequest`, `MlTaskStatus`.
+5. Add error codes and warnings from Data_contract §14.
+6. Pydantic v2 mirrors with camelCase aliases. Validators enforce invariants §17 (sorted, non-overlap, glyph concatenation, ranges).
+7. One JSON fixture per contract, shared by the TS conformance test and the Python schema tests.
 
-**Contracts / Interfaces Introduced**
-- `GET /api/health` response:
-  ```json
-  { "status": "ok", "services": { "database": "connected", "redis": "connected" } }
-  ```
+**Testing**: `bun run typecheck`; TS conformance tests; pytest loads every fixture, round-trips camelCase, and rejects invalid ones (overlap, `endMs <= startMs`, surah 115, opacity > 0.9).
 
-**Testing / Verification**
-- Automated integration test executing Drizzle migration against test database.
-- Repository test creating, reading, and updating job records.
-- API test verifying `GET /api/health` returns HTTP 200.
+**Acceptance**
+- [ ] No old-scope types remain in either language.
+- [ ] Fixtures validate identically in TS and Python.
+- [ ] `apps/api` / `apps/web` compile against the new types (stub-fix the call sites that break).
 
-**Acceptance Criteria**
-- [ ] Drizzle migrations execute cleanly.
-- [ ] Repository persists job status transitions into PostgreSQL.
-- [ ] `GET /api/health` returns status of connected services.
-
-**Dependencies**  
-Phase 2.
+**Depends on:** 1–5.
 
 ---
 
-### Phase 4 — Local Storage Abstraction & Job Workspaces
+### Phase 7 — Local Quran Data Setup
 
-**Objective**  
-Implement the `StorageService` interface with `LocalStorageService` in `apps/api` and a matching workspace manager in `services/ml-service` to manage `data/jobs/{jobId}/`.
+**Branch:** `farooq/quran-data-setup`
 
-**Why this phase exists**  
-Provides sandboxed, isolated per-job directories on the local filesystem while abstracting storage calls so future object storage (S3/R2) requires zero application rewrites.
+**Read before implementing**
+- `Quran_data.md`: **all**
+- `Recitation_detection.md`: §6 (normalizer spec; it is implemented here and shared)
+- `Folder_structure.md`: §2 (`scripts/`, `data/`), §8
 
-**Scope**
-- Backend: `StorageService` contract and `LocalStorageService` (`save`, `get`, `exists`, `delete`, `createJobWorkspace`, `cleanupJob`).
-- Python: `app/media/workspace.py` managing local job paths.
+**Objective**
+Download, verify and build `data/quran/` (6,236 ayah records with glyph runs, normalized text, Saheeh International; 604 woff2 fonts; surahs) with a reproducible script.
 
-**Files / Modules Likely Affected**
-- `apps/api/src/storage/storage.interface.ts`
-- `apps/api/src/storage/local-storage.service.ts`
-- `apps/api/src/config/env.ts`
-- `services/ml-service/app/media/workspace.py`
+**Files / Modules**
+- `scripts/quran-data/manifest.json`, `scripts/setup-quran-data.ps1`
+- `services/ml-service/scripts/build_quran_data.py`
+- `services/ml-service/app/normalization/arabic.py` (`normalize_arabic`)
+- `.gitignore` (add `data/quran/`)
 
-**Implementation Tasks**
-1. Define `StorageService` interface in Node.
-2. Implement `LocalStorageService` creating `data/jobs/{jobId}/` and supporting arbitrary file extensions (`input.<ext>`).
-3. Add strict path sanitization to prevent directory traversal attacks (reject paths containing `..` or illegal characters).
-4. Implement Python `JobWorkspace` class managing standardized relative paths:
-   - `input.<validated-extension>`
-   - `audio.wav`
-   - `words.json`
-   - `segments.json`
-   - `translations.json`
-   - `output.srt`
-5. Align root directory paths across Node and Python via `STORAGE_LOCAL_ROOT` / `WORKSPACE_DIR` environment variables.
+**Tasks**
+1. Write the manifest (URLs, filenames, sha256, licence). Support "already in `raw/`" for manual downloads.
+2. Implement `normalize_arabic` exactly as in Recitation_detection §6, with thorough unit tests.
+3. Parse the QPC v2 ayah-by-ayah glyphs and the word→page data, and build `glyphRuns`. Cross-check them against the ayah string.
+4. Build `normalizedArabic` from the Imlaei/Uthmani Unicode script (never from the glyphs).
+5. Clean the Saheeh English (Quran_data §5).
+6. Convert fonts to woff2 (fontTools) into `fonts/qpc-v2/`.
+7. Run the build validation in Quran_data §7. Write `build/ayahs.json`, `surahs.json`, `build-info.json`.
 
-**Contracts / Interfaces Introduced**
-- `StorageService` contract: `createJobWorkspace(jobId)`, `save(jobId, filename, stream)`, `get(jobId, filename)`, `delete(jobId, filename)`, `cleanupJob(jobId)`.
-- Directory convention: `data/jobs/{jobId}/input.<ext>`.
+**Testing**: normalizer unit tests; a build-validation test on a small synthetic raw set; one manual full build. Check counts (114/6,236) and the spot checks (1:1 → p1, 114:6 → p604).
 
-**Testing / Verification**
-- Unit tests verifying path traversal prevention (`../../etc/passwd` throws explicit error).
-- Workspace creation and file read/write tests in Node and Python.
+**Acceptance**
+- [ ] One command builds `data/quran/` idempotently and offline once `raw/` exists.
+- [ ] Every validation rule passes. Page-crossing ayahs are reported.
+- [ ] `data/quran/` is gitignored. The manifest and scripts are committed.
 
-**Acceptance Criteria**
-- [ ] File reads and writes are strictly restricted to `data/jobs/{jobId}/`.
-- [ ] Workspace creates expected per-job directory tree.
-- [ ] Path traversal attempts fail safely with descriptive errors.
-
-**Dependencies**  
-Phase 3.
+**Depends on:** 6 (record shapes). Can run in parallel with 8–10.
 
 ---
 
-### Phase 5 — Media Upload & Job Creation Vertical Slice
+### Phase 8 — Job Model Port: Upload with Surah Hint & DB Schema
 
-**Objective**  
-Build the media upload flow: file selection in React, multipart upload to Express, validation, saving media as `data/jobs/{jobId}/input.<validated-extension>`, and initial job record persistence.
+**Branch:** `farooq/job-model-port`
 
-**Why this phase exists**  
-Allows users to upload Arabic media (MP4, WAV, MP3, M4A, MOV) and receive an authoritative `jobId`.
+**Read before implementing**
+- `Backend.md`: §3 (states), §5 (create job), §14 (database)
+- `Data_contract.md`: §3, §4, §6
+- `Frontend.md`: §4 (upload page; Surah selector UI only, fed from a static stub until Phase 18)
 
-**Scope**
-- Frontend: `MediaDropzone`, file selection card, upload progress feedback, API client.
-- Backend: `POST /api/jobs` handling `multipart/form-data`, file extension and size validation, generating `job_<uuid>`, persisting record with status `queued`.
+**Objective**
+Bring the merged upload slice and the DB in line with the new job model.
 
-**Files / Modules Likely Affected**
-- `apps/web/src/features/upload/MediaDropzone.tsx`
-- `apps/web/src/features/upload/UploadForm.tsx`
-- `apps/web/src/lib/api/jobs.ts`
-- `apps/api/src/modules/jobs/jobs.controller.ts`
-- `apps/api/src/modules/jobs/jobs.service.ts`
-- `apps/api/src/middleware/upload.middleware.ts`
+**Files / Modules**
+- `apps/api/src/database/schema/{jobs,timelines,exports,index}.ts` (drop `artifacts.ts`), new migration
+- `apps/api/src/modules/jobs/{jobs.service,jobs.controller,jobs.transitions,jobs.repository}.ts`
+- `apps/api/src/middleware/upload.middleware.ts` (video containers only: mp4, mov, mkv, webm)
+- `apps/web/src/features/upload/*` (+ `SurahSelect.tsx`), `apps/web/src/lib/api/jobs.ts`
 
-**Implementation Tasks**
-1. Configure Express multipart upload middleware with size limit (`MAX_UPLOAD_SIZE_MB`, default 200MB).
-2. Validate uploaded file extensions against supported whitelist: `.mp4`, `.wav`, `.mp3`, `.m4a`, `.mov`.
-3. Generate server-controlled `jobId` (`job_<nanoid>`).
-4. Save file to `data/jobs/{jobId}/input.<validated-extension>` via `LocalStorageService`.
-5. Persist job in PostgreSQL with `status: "queued"`.
-6. Implement React drag-and-drop `MediaDropzone` with file type checking and submit state.
-7. Redirect user to `/jobs/:jobId` upon successful job creation.
+**Tasks**
+1. Migration: new `jobs` columns (`surah_hint`, `media_metadata`, `detection_reference`, `warnings`), drop `result_reference` / `completed_at`, create `timelines` and `exports`, drop `artifacts`.
+2. New state machine with `ready_for_review` and the redetect edge, plus unit tests.
+3. Parse and validate `surahHint` (1..114) from multipart.
+4. Restrict uploads to video containers.
+5. `SurahSelect` (searchable; "Detect automatically" by default).
 
-**Contracts / Interfaces Introduced**
-- `POST /api/jobs` (multipart with `file` field):
-  ```json
-  { "jobId": "job_123456", "status": "queued" }
-  ```
+**Testing**: transition-table unit tests; upload integration tests (with/without hint, invalid hint → 400, audio-only extension → 400); migration on a clean DB.
 
-**Testing / Verification**
-- Integration test posting a test MP4 and WAV file to `POST /api/jobs`.
-- Verify database record is created with `status: "queued"` and `source_filename`.
-- Verify file is saved in `data/jobs/job_123456/input.mp4`.
-- Manual browser test dragging a file and verifying navigation to `/jobs/:jobId`.
+**Acceptance**
+- [ ] `POST /api/jobs` stores `surahHint` and returns `201 {jobId, status:"queued"}`.
+- [ ] The DB matches Backend §14. The old tables and columns are gone.
 
-**Acceptance Criteria**
-- [ ] Uploading valid media returns HTTP 201 with `{ jobId, status: "queued" }`.
-- [ ] File is saved with its original validated extension inside the job workspace.
-- [ ] Unsupported extensions or oversized files return HTTP 400 with safe error code.
-
-**Dependencies**  
-Phase 4.
+**Depends on:** 6.
 
 ---
 
-### Phase 6 — Queue Infrastructure & Asynchronous Worker Dispatch
+### Phase 9 — Queue Infrastructure & Analysis Worker Shell
 
-**Objective**  
-Integrate BullMQ + Redis in `apps/api` to decouple job processing from the HTTP request/response cycle.
+**Branch:** `farooq/analysis-queue`
 
-**Why this phase exists**  
-Long-running transcription and translation cannot block HTTP requests; queue handles execution, retries, and worker concurrency safely.
+**Read before implementing**
+- `Backend.md`: §6 (analysis consumer), §12 (queue)
+- `Architecture.md`: §4, §5
 
-**Scope**
-- Backend: BullMQ queue setup, worker consumer, payload types, state synchronization.
+**Objective**
+BullMQ `analysis` queue + consumer that walks the states with a **mock** ML client and ends in `ready_for_review`.
 
-**Files / Modules Likely Affected**
-- `apps/api/src/queue/job.queue.ts`
-- `apps/api/src/queue/job.worker.ts`
-- `apps/api/src/queue/job.producer.ts`
-- `apps/api/src/modules/jobs/jobs.service.ts`
+**Files / Modules**: `apps/api/src/queue/{queues.ts,producers/,consumers/analysis.consumer.ts}`, `jobs.service.ts`
 
-**Implementation Tasks**
-1. Initialize BullMQ Queue (`transcription-jobs`) and connection to Redis.
-2. In `JobsService.createJob`, enqueue BullMQ job `{ jobId, sourcePath }` immediately after database insertion.
-3. Build BullMQ worker processor shell:
-   - fetches job from database.
-   - verifies current state is `queued`.
-   - runs mock stage transitions (`validating_media` -> `completed`).
-   - updates database record at each step.
-4. Ensure worker idempotency: duplicate job events for the same job ID must not corrupt database state.
+**Tasks**
+1. Create `analysis` (and an empty `export`) queues. The payload is `{jobId}`.
+2. Enqueue after job creation.
+3. Consumer: load the job, verify `queued`, drive the mock stages, persist each transition, end in `ready_for_review`.
+4. Idempotency: duplicate delivery for a non-queued job is a no-op.
+5. Bounded retries for transient errors only.
 
-**Contracts / Interfaces Introduced**
-- BullMQ Job Payload:
-  ```json
-  { "jobId": "job_123456", "sourcePath": "data/jobs/job_123456/input.mp4" }
-  ```
+**Testing**: integration test with Redis: create → consumer → `ready_for_review`; duplicate-delivery test.
 
-**Testing / Verification**
-- Automated integration test creating a job via service, verifying message arrival in BullMQ, and asserting worker executes to completion.
+**Acceptance**
+- [ ] `POST /api/jobs` returns immediately. The worker progresses the job asynchronously.
+- [ ] No inconsistent state on duplicate delivery.
 
-**Acceptance Criteria**
-- [ ] `POST /api/jobs` responds immediately (<200ms) without waiting for processing.
-- [ ] Worker picks up job payload from Redis and transitions state in PostgreSQL.
-- [ ] Enqueueing a duplicate job ID does not create inconsistent records.
-
-**Dependencies**  
-Phase 5.
+**Depends on:** 8.
 
 ---
 
-### Phase 7 — Job Status Polling & Progress UI
+### Phase 10 — Analysis Progress Polling UI
 
-**Objective**  
-Implement `GET /api/jobs/:jobId` and build the frontend processing screen with non-overlapping polling and a stage-based stepper UI.
+**Branch:** `farooq/analysis-progress-ui`
 
-**Why this phase exists**  
-Gives users clear, truthful visibility into the current stage of their job without fabricating artificial percentages.
+**Read before implementing**
+- `Frontend.md`: §3, §5, §13, §15
+- `Data_contract.md`: §3, §14
 
-**Scope**
-- Backend: `GET /api/jobs/:jobId` endpoint returning canonical status and stage progress.
-- Frontend: `/jobs/:jobId` route, TanStack Query polling hook (3000ms), `JobStageList`, `JobStatusCard`.
+**Objective**
+`/jobs/:jobId` page polling `GET /api/jobs/:jobId` with a stage stepper. On `ready_for_review` it shows the "Editor" placeholder.
 
-**Files / Modules Likely Affected**
-- `apps/api/src/modules/jobs/jobs.controller.ts`
-- `apps/web/src/features/jobs/JobStatusPage.tsx`
-- `apps/web/src/features/jobs/JobStageList.tsx`
-- `apps/web/src/features/jobs/JobStatusCard.tsx`
-- `apps/web/src/hooks/useJobStatus.ts`
+**Files / Modules**: `apps/web/src/app/` (router + TanStack Query), `features/jobs/{JobProgress,jobStageLabels}.tsx`, `lib/api/jobs.ts`; API `GET /api/jobs/:jobId` returns the new `JobResponse`.
 
-**Implementation Tasks**
-1. Implement `GET /api/jobs/:jobId` returning `JobResponse` (`jobId`, `status`, `progress: { stage }`, `error`).
-2. Build TanStack Query hook polling `/api/jobs/:jobId` every 3000ms while status is non-terminal.
-3. Guarantee non-overlapping requests (disable refetch while a poll request is in flight).
-4. Terminate polling immediately when status is `completed` or `failed`.
-5. Build `JobStageList` stepper component rendering all canonical stages with clear active/completed/pending indicators and human-readable labels.
+**Tasks**
+1. Return `JobResponse` (with `surahHint`, `media`, `warnings`, `error`).
+2. Non-overlapping 3 s polling that stops on `ready_for_review` / `failed` / unmount.
+3. Centralized stage labels (Frontend §5). Safe failed-state card.
 
-**Contracts / Interfaces Introduced**
-- `GET /api/jobs/:jobId` response:
-  ```json
-  {
-    "jobId": "job_123456",
-    "status": "validating_media",
-    "progress": { "stage": "validating_media" },
-    "error": null
-  }
-  ```
+**Testing**: polling-stop unit tests; mocked API integration (progress → ready, progress → failed).
 
-**Testing / Verification**
-- Frontend unit tests asserting polling terminates on `completed` and `failed`.
-- Browser test verifying stepper advances as worker transitions through mock states.
+**Acceptance**
+- [ ] The stepper reflects backend stages exactly, with no percentages.
+- [ ] Polling stops on terminal or review state.
 
-**Acceptance Criteria**
-- [ ] Stepper highlights the exact active stage corresponding to backend state.
-- [ ] Polling stops automatically upon terminal state.
-- [ ] No synthetic percentage progress bars are rendered.
-
-**Dependencies**  
-Phase 6.
+**Depends on:** 9.
 
 ---
 
-### Phase 8 — Python ML Service Foundation & Orchestration Bridge
+### Phase 11 — ML Service Foundation & Node↔Python Bridge
 
-**Objective**  
-Establish the FastAPI application structure, configure model loading lifecycles, and create the invocation bridge between the Node API worker and Python ML Service.
+**Branch:** `farooq/ml-bridge`
 
-**Why this phase exists**  
-Establishes the communication layer connecting Node's BullMQ worker to the Python ML environment while encapsulating all media and model execution inside Python.
+**Read before implementing**
+- `Data_contract.md`: §13 (ML contracts), §14
+- `Backend.md`: §13 (ML client)
+- `Architecture.md`: §4 (start + poll pattern), §12 (model lifecycle)
+- `Folder_structure.md`: §7 (`api/`, `tasks/`, `pipeline/`, `media/workspace.py`)
 
-**Scope**
-- Python: FastAPI app skeleton, `/health`, `/api/processing/jobs` endpoint, configuration via `pydantic-settings`.
-- Backend: `MlServiceClient` in `apps/api`.
-- Architectural review: Evaluate stage communication mechanism (Option A internal callback webhook vs Option B SSE vs Option C discrete stage endpoints) against the local architecture before implementation.
+**Objective**
+FastAPI `POST /v1/analysis` (202) + `GET /v1/analysis/{jobId}` backed by an in-process task registry running a stub pipeline, and the Node `MlServiceClient` replacing the mock.
 
-**Files / Modules Likely Affected**
-- `services/ml-service/app/main.py`
-- `services/ml-service/app/config/settings.py`
-- `services/ml-service/app/api/health.py`
-- `services/ml-service/app/api/processing.py`
-- `services/ml-service/app/pipeline/full_pipeline.py`
-- `apps/api/src/clients/ml-service/ml-service.client.ts`
-- `apps/api/src/queue/job.worker.ts`
+**Files / Modules**: `services/ml-service/app/{api/analysis.py,api/health.py,tasks/,pipeline/analysis_pipeline.py,config/settings.py}`; `apps/api/src/clients/ml-service/*`, `analysis.consumer.ts`
 
-**Implementation Tasks**
-1. Implement FastAPI application with structured JSON logging and health endpoint.
-2. Evaluate stage progress mechanism in the Phase 8 detailed plan: select the simplest reliable option for the local environment (e.g., Python callback to Node `POST /api/internal/jobs/:jobId/stage`).
-3. Implement `POST /api/processing/jobs` in FastAPI accepting `{ jobId: string, workspaceDir: string }`.
-4. Implement `MlServiceClient` in Node calling FastAPI's processing endpoint.
-5. Replace mock transitions in BullMQ worker with live call to Python ML Service.
+**Tasks**
+1. Task registry: start a background task per jobId, expose its stage, result or error. Reject a duplicate start.
+2. Ref resolution: workspace-relative refs only (reject absolute paths and `..`).
+3. Stub pipeline: emit each stage, return an empty valid `QuranDetectionResult`.
+4. `MlServiceClient` (zod-validated), and a consumer that starts, polls and persists stages.
+5. `/health` reports readiness (model/index flags are filled in by later phases).
 
-**Contracts / Interfaces Introduced**
-- ML Service API: `POST /api/processing/jobs`:
-  ```json
-  { "jobId": "job_123456", "workspaceDir": "data/jobs/job_123456" }
-  ```
-- Node internal stage update: `POST /api/internal/jobs/:jobId/stage`:
-  ```json
-  { "stage": "transcribing" }
-  ```
+**Testing**: pytest for the API and registry; Node client tests with a mocked HTTP server; one integration run Node→Python.
 
-**Testing / Verification**
-- Integration test: Node worker triggers FastAPI processing endpoint; FastAPI notifies Node of stage updates; database reflects transitions.
+**Acceptance**
+- [ ] Stages flow Python → Node → PostgreSQL → UI.
+- [ ] No ML detail leaks into Node.
 
-**Acceptance Criteria**
-- [ ] Node worker successfully triggers Python ML Service.
-- [ ] Stage updates flow from Python back to PostgreSQL.
-- [ ] ML implementation details remain completely isolated inside Python.
-
-**Dependencies**  
-Phase 7.
+**Depends on:** 10.
 
 ---
 
-### Phase 9 — Media Validation & FFmpeg Audio Extraction
+### Phase 12 — Media Validation & Audio Extraction
 
-**Objective**  
-Implement media probing with `ffprobe` and extract audio into 16 kHz mono 16-bit PCM WAV using `ffmpeg`.
+**Branch:** `farooq/media-extraction`
 
-**Why this phase exists**  
-Converts diverse incoming media formats into standard PCM audio required by Whisper and WhisperX, while validating decodability and rejecting corrupt media early.
+**Read before implementing**
+- `Recitation_detection.md`: §3
+- `Data_contract.md`: §6 (MediaMetadata), §14 (error codes)
+- `Export.md`: §5, last paragraph only (rotation/SAR: the probe must capture them now)
 
-**Scope**
-- Python: `app/media/validator.py`, `app/media/ffprobe.py`, `app/media/ffmpeg.py`.
-- Pipeline stages: `validating_media` -> `extracting_audio`.
+**Objective**
+ffprobe validation and metadata (incl. displayed width/height after rotation, fps), then 16 kHz mono WAV extraction.
 
-**Files / Modules Likely Affected**
-- `services/ml-service/app/media/validator.py`
-- `services/ml-service/app/media/ffprobe.py`
-- `services/ml-service/app/media/ffmpeg.py`
-- `services/ml-service/app/pipeline/stages.py`
+**Files / Modules**: `app/media/{ffprobe.py,ffmpeg.py,validator.py}`, `app/rendering/frame_size.py`, pipeline stages `validating_media`, `extracting_audio`
 
-**Implementation Tasks**
-1. Implement `ffprobe.py` extracting container format, duration, audio stream existence, codec, sample rate, and channels.
-2. Implement `validator.py` with the following strict constraints:
-   - media is decodable.
-   - audio stream exists.
-   - duration is non-zero (`duration > 0`).
-   - duration and file size are within configured limits.
-   *(Note: Silent media is not rejected here; subsequent VAD/ASR handles speech detection).*
-3. Implement `ffmpeg.py` audio extraction command:
-   `ffmpeg -y -i input.<ext> -vn -ac 1 -ar 16000 -c:a pcm_s16le audio.wav`.
-4. Integrate validation and extraction into pipeline, emitting `validating_media` and `extracting_audio` stage events.
+**Tasks**
+1. Probe: video and audio streams, duration, codecs, fps, rotation side-data, SAR → displayed `width`/`height`.
+2. Validate: has video, has audio (`MEDIA_HAS_NO_AUDIO`), duration > 0 and ≤ limit.
+3. Extract the WAV asynchronously (subprocess, no shell).
+4. Return `MediaMetadata` with the result.
 
-**Contracts / Interfaces Introduced**
-- `MediaMetadata` schema:
-  ```json
-  {
-    "durationSeconds": 65.42,
-    "container": "mp4",
-    "audioCodec": "aac",
-    "sampleRate": 48000,
-    "channels": 2
-  }
-  ```
+**Testing**: fixtures for portrait phone video (rotated), landscape, no-audio, corrupt; WAV properties assert.
 
-**Testing / Verification**
-- Unit tests probing test fixtures (MP4, WAV, MP3, M4A, MOV).
-- Test corrupted/invalid media file throws explicit `MEDIA_VALIDATION_FAILED` error.
-- Verify extracted `audio.wav` has exact properties: PCM s16le, 16000 Hz, mono.
+**Acceptance**
+- [ ] Correct displayed dimensions for rotated videos.
+- [ ] Bad media fails in `validating_media` with a safe code.
 
-**Acceptance Criteria**
-- [ ] Valid media formats extract into `data/jobs/{jobId}/audio.wav`.
-- [ ] Corrupt or audio-less files fail cleanly during `validating_media`.
-- [ ] Extraction executes via non-blocking asynchronous process invocation.
-
-**Dependencies**  
-Phase 8.
+**Depends on:** 11.
 
 ---
 
-### Phase 10 — Arabic ASR with faster-whisper
+### Phase 13 — VAD Speech Regions
 
-**Objective**  
-Implement Arabic automatic speech recognition using `faster-whisper` `large-v3` with Voice Activity Detection (VAD).
+**Branch:** `farooq/vad-regions`
 
-**Why this phase exists**  
-Transcribes spoken Arabic from the extracted audio into raw Arabic text and segment timestamps.
+**Read before implementing**
+- `Recitation_detection.md`: §4, §10 (deps), §12 (testing)
 
-**Scope**
-- Python: `app/transcription/service.py`, `app/transcription/interfaces.py`, `app/providers/transcription/faster_whisper.py`.
-- Pipeline stage: `transcribing`.
+**Objective**
+silero-vad → `SpeechRegion[]` split on recitation pauses, with a max-length split.
 
-**Files / Modules Likely Affected**
-- `services/ml-service/app/transcription/interfaces.py`
-- `services/ml-service/app/transcription/service.py`
-- `services/ml-service/app/transcription/mappers.py`
-- `services/ml-service/app/providers/transcription/faster_whisper.py`
-- `services/ml-service/app/config/settings.py`
+**Files / Modules**: `app/vad/{interfaces.py,silero.py,regions.py}`, settings (VAD_* env), stage `detecting_speech`
 
-**Implementation Tasks**
-1. Define `Transcriber` interface in Python.
-2. Implement `FasterWhisperTranscriber` loading `large-v3` with `device="cpu"` and `compute_type="int8"`.
-3. Configure transcription parameters:
-   - `language="ar"`
-   - `task="transcribe"`
-   - `beam_size=5`
-   - `vad_filter=True`
-   - `vad_parameters={"min_silence_duration_ms": 500}`
-   - `word_timestamps=True`
-4. Implement model lifecycle management: load model once at service startup and reuse across requests.
-5. Map raw library segments into project-owned `RawTranscript` internal schema.
+**Tasks**
+1. `VoiceActivityDetector` interface + silero implementation (loaded once).
+2. Region building: min silence, min speech, padding, `REGION_MAX_MS` split at the deepest energy dip.
+3. Pure region-building logic separated from the model, so it can be unit-tested with synthetic probabilities.
 
-**Contracts / Interfaces Introduced**
-- `Transcriber` interface: `transcribe(audio_path: Path) -> RawTranscript`.
-- `RawTranscript` internal schema.
+**Testing**: unit tests on synthetic speech-probability arrays; one opt-in real-audio test.
 
-**Testing / Verification**
-- Unit test mocking faster-whisper output to verify mapping.
-- Integration test on a short (5-second) Arabic audio fixture verifying non-empty Arabic transcript.
+**Acceptance**
+- [ ] No region exceeds `REGION_MAX_MS`. Thresholds come from config.
 
-**Acceptance Criteria**
-- [ ] Audio is transcribed into Arabic text without translation.
-- [ ] Model is reused without being reloaded per job.
-- [ ] VAD suppresses non-speech audio intervals.
-
-**Dependencies**  
-Phase 9.
+**Depends on:** 12.
 
 ---
 
-### Phase 11 — Forced Alignment with WhisperX & Canonical Word Generation
+### Phase 14 — Quranic ASR & Timestamps
 
-**Objective**  
-Perform forced phoneme/word alignment using WhisperX on normalized audio and the recognized Arabic transcript, outputting canonical timed words.
+**Branch:** `farooq/quran-asr`
 
-**Why this phase exists**  
-Refines word-level start and end timestamps so subtitle cues synchronize precisely with speech.
+**Read before implementing**
+- `Recitation_detection.md`: §5 (incl. Timestamps), §9, §10
 
-**Scope**
-- Python: `app/alignment/service.py`, `app/alignment/fallback.py`, `app/providers/alignment/whisperx.py`.
-- Pipeline stage: `aligning`.
+**Objective**
+`QuranTranscriber` using `QURAN_ASR_MODEL` (default `tarteel-ai/whisper-base-ar-quran`) per region, with word timestamps (DTW) or the proportional fallback.
 
-**Files / Modules Likely Affected**
-- `services/ml-service/app/alignment/interfaces.py`
-- `services/ml-service/app/alignment/service.py`
-- `services/ml-service/app/alignment/fallback.py`
-- `services/ml-service/app/alignment/mappers.py`
-- `services/ml-service/app/providers/alignment/whisperx.py`
+**Files / Modules**: `app/asr/{interfaces.py,transformers_whisper.py,timestamps.py}`, `requirements.txt` (torch CPU, transformers), stage `transcribing`
 
-**Implementation Tasks**
-1. Define `Aligner` interface in Python.
-2. Implement `WhisperXAligner` loading Arabic alignment dictionary/model.
-3. Run alignment on `audio.wav` and recognized Arabic transcript.
-4. Implement timing fallback logic:
-   - 1st priority: WhisperX forced alignment.
-   - 2nd priority: faster-whisper word timing.
-   - 3rd priority: linear estimation (only when safe).
-   - 4th priority: unaligned (null timestamps).
-5. Map words into canonical `CanonicalWord` schema (`id`, `textRaw`, `textNormalized`, `start`, `end`, `asrProbability`, `timingSource`, `alignmentStatus`).
-6. Write word list to `data/jobs/{jobId}/words.json`.
+**Tasks**
+1. Load the model once (`ML_DEVICE`). Transcribe each region independently with no prompt carry-over.
+2. Word timestamps via `return_timestamps="word"`. Verify the alignment heads, and fall back to base-model heads or proportional timing.
+3. Map to project-owned `AsrRegionResult`.
+4. Record the model name for `QuranDetectionResult.asrModel`.
 
-**Contracts / Interfaces Introduced**
-- Canonical Word schema:
-  ```json
-  {
-    "id": "word_000001",
-    "textRaw": "السلام",
-    "textNormalized": "السلام",
-    "start": 4.18,
-    "end": 4.71,
-    "asrProbability": 0.98,
-    "timingSource": "whisperx",
-    "alignmentStatus": "aligned",
-    "sourceSegmentId": 0
-  }
-  ```
+**Testing**: mapping tests with recorded outputs; proportional-fallback unit tests; opt-in slow test on a ~10 s clip (both base and tiny).
 
-**Testing / Verification**
-- Unit test verifying fallback order when alignment tokens fail.
-- Assert all aligned or estimated words satisfy `start >= 0` and `end > start`.
-- Assert unaligned words (with null timing) do not crash the pipeline.
+**Acceptance**
+- [ ] The model can be switched via env without code changes.
+- [ ] Every region yields text, plus word timings or an explicit null that the fallback handles.
 
-**Acceptance Criteria**
-- [ ] Every word has a unique `word_xxxxxx` ID.
-- [ ] Aligned words have accurate start/end timestamps.
-- [ ] An unaligned token falls back safely without failing the job.
-- [ ] `data/jobs/{jobId}/words.json` is persisted.
-
-**Dependencies**  
-Phase 10.
+**Depends on:** 13.
 
 ---
 
-### Phase 12 — Word Normalization, Subtitle Segmentation & Arabic Text Reconstruction
+### Phase 15 — Non-Linear Ayah Matching
 
-**Objective**  
-Execute conservative word normalization, group canonical words into logical subtitle segments using boundary scoring, and reconstruct readable Arabic text.
+**Branch:** `farooq/ayah-matching`
 
-**Why this phase exists**  
-Converts a continuous stream of individual words into natural, readable subtitle units sized for human viewing prior to translation.
+**Read before implementing**
+- `Recitation_detection.md`: §7 (all subsections), §8, §12, §13
+- `Quran_data.md`: §8 (ML service: `QuranRepository` only)
+- `Data_contract.md`: §8, §9
 
-**Scope**
-- Python: `app/normalization/arabic.py`, `app/segmentation/service.py`, `app/segmentation/boundary_scoring.py`, `app/segmentation/reconstruction.py`.
-- Pipeline stages: `normalizing` -> `segmenting`.
-- Explicit internal sequence:
-  ```text
-  aligned words
-      ↓
-  conservative word normalization
-      ↓
-  segmentation
-      ↓
-  punctuation-aware reconstruction
-  ```
+**Objective**
+Turn `AsrRegionResult[]` into ordered `AyahSegment[]`, handling repeats, partial repeats, going back, multi-ayah regions, the Basmala and the Isti'adha.
 
-**Files / Modules Likely Affected**
-- `services/ml-service/app/normalization/arabic.py`
-- `services/ml-service/app/segmentation/boundary_scoring.py`
-- `services/ml-service/app/segmentation/reconstruction.py`
-- `services/ml-service/app/segmentation/service.py`
+**Files / Modules**: `app/quran/{repository.py,ngram_index.py,special_phrases.py}`, `app/matching/{retrieval.py,scoring.py,context_prior.py,window_split.py,merge.py,service.py}`, stage `matching_ayahs`
 
-**Implementation Tasks**
-1. Implement conservative word normalization in `app/normalization/arabic.py` (tatweel removal, whitespace cleanup, preserving letters and diacritics where appropriate).
-2. Implement boundary scoring in `boundary_scoring.py` taking into account:
-   - strong punctuation (`.`, `؟`, `!`) and medium punctuation (`،`, `؛`, `:`).
-   - silence gaps between words (`>=700ms` strong pause, `>=400ms` medium pause).
-   - duration limits (1.0s target min, 5.0s preferred max, 6.5s hard max).
-   - soft limits (12 words, 70 characters).
-3. Compute segment start and end strictly from boundary words (`first_word.start`, `last_word.end`).
-4. Reconstruct punctuation-aware Arabic text (correct spacing around commas and periods; no blind `" ".join(tokens)`).
-5. Generate `SubtitleSegment` records (`id`, `sequence`, `start`, `end`, `duration`, `arabic`, `wordIds`, `timingQuality`).
-6. Save `data/jobs/{jobId}/segments.json`.
+**Tasks**
+1. `QuranRepository` loads `build/ayahs.json` once (`QURAN_INDEX_UNAVAILABLE` if missing), plus `basmala()`.
+2. Special phrases first (the Isti'adha is checked before Quran matching).
+3. 3-gram candidate retrieval (+ neighbours of the previous segment; `surahHint` filter).
+4. RapidFuzz scoring + soft context prior (config weights). Thresholds → unmatched / low-confidence.
+5. Multi-ayah window split with timestamp mapping.
+6. Continuation merge vs. repeat detection. Timing bridging (`HOLD_GAP_MS`).
+7. Attach glyphRuns and English from the repository. Fill diagnostics.
 
-**Contracts / Interfaces Introduced**
-- `SubtitleSegment` schema:
-  ```json
-  {
-    "id": "seg_000001",
-    "sequence": 1,
-    "start": 4.18,
-    "end": 7.92,
-    "duration": 3.74,
-    "arabic": "السلام عليكم ورحمة الله وبركاته",
-    "wordIds": ["word_000001", "word_000002"],
-    "timingQuality": "aligned"
-  }
-  ```
+**Testing** (all with recorded ASR text fixtures, no model): linear; single repeat; partial repeat; jump back 2–3; Isti'adha not matched to 16:98; Basmala before a surah vs 1:1; 56:47 / 37:16 / 23:82 disambiguation with context; long ayah over 3 regions merges; unmatched noise skipped; output satisfies invariants.
 
-**Testing / Verification**
-- Unit tests verifying pause-based splitting on audio gaps >=700ms.
-- Unit tests verifying duration constraints (segmenting text before exceeding 6.5 seconds).
-- Assert Arabic punctuation attaches correctly to previous words without leading spaces.
+**Acceptance**
+- [ ] No monotonic assumption anywhere in the code.
+- [ ] All scenario fixtures pass. The output validates as `QuranDetectionResult`.
 
-**Acceptance Criteria**
-- [ ] Segments stay within target subtitle lengths (1.0s–6.5s).
-- [ ] Segment start/end timestamps derive from valid word boundaries.
-- [ ] `wordIds` maintain complete traceability back to canonical words.
-- [ ] `data/jobs/{jobId}/segments.json` is persisted.
-
-**Dependencies**  
-Phase 11.
+**Depends on:** 7, 14.
 
 ---
 
-### Phase 13 — Arabic-to-English Translation Engine (OPUS-MT Baseline)
+### Phase 16 — Detection Persistence, Timeline API & Re-detect
 
-**Objective**  
-Implement the common `Translator` interface and build the OPUS-MT baseline provider (`Helsinki-NLP/opus-mt-ar-en`) with strict output validation.
+**Branch:** `farooq/timeline-api`
 
-**Why this phase exists**  
-Translates Arabic subtitle segments into natural English while guaranteeing that timestamps and segment IDs remain completely controlled by the application.
+**Read before implementing**
+- `Backend.md`: §6, §7, §8, §11
+- `Data_contract.md`: §5, §9, §11, §17
 
-**Scope**
-- Python: `app/translation/service.py`, `app/translation/interfaces.py`, `app/translation/batching.py`, `app/translation/validation.py`, `app/providers/translation/opus.py`.
-- Pipeline stage: `translating`.
+**Objective**
+Persist the detection result into an editable timeline, expose `GET/PUT /timeline` with full validation, and `POST /redetect`.
 
-**Files / Modules Likely Affected**
-- `services/ml-service/app/translation/interfaces.py`
-- `services/ml-service/app/translation/service.py`
-- `services/ml-service/app/translation/batching.py`
-- `services/ml-service/app/translation/validation.py`
-- `services/ml-service/app/providers/translation/opus.py`
-- `services/ml-service/app/providers/translation/registry.py`
+**Files / Modules**: `apps/api/src/modules/timeline/*`, `analysis.consumer.ts`, `jobs.service.ts` (redetect), storage (`detection.json`)
 
-**Implementation Tasks**
-1. Define abstract `Translator` interface in Python (`translate(segments: List[TranslationInput]) -> List[TranslationOutput]`).
-2. Implement `OpusTranslator` provider loading MarianMT (`Helsinki-NLP/opus-mt-ar-en`) locally on CPU.
-3. Implement batching helper (`TRANSLATION_BATCH_SIZE=8`).
-4. Implement strict translation validation in `validation.py`:
-   - output count matches input count exactly.
-   - every input ID is present in output; no unknown or duplicate IDs.
-   - English text is non-empty string.
-5. Merge validated English translations onto original segments (`id`, `sequence`, `start`, `end`, `arabic`, `english`, `wordIds`).
-6. Save `data/jobs/{jobId}/translations.json`.
+**Tasks**
+1. On result: validate, save `detection.json`, replace the timeline (`revision += 1`), set warnings, → `ready_for_review`.
+2. `GET /timeline`.
+3. `PUT /timeline`: every rule in Data_contract §11 (revision, identity immutability, deletion by omission, bounds, ≥200 ms, no overlap, English text), applied in one transaction with optimistic concurrency.
+4. `POST /redetect`: allowed states, set the hint, → `queued`, enqueue.
 
-**Contracts / Interfaces Introduced**
-- Translation Input: `[ { "id": "seg_000001", "arabic": "..." } ]`
-- Translation Output: `[ { "id": "seg_000001", "english": "..." } ]`
-- Translated Segment: original segment + `english` property.
+**Testing**: one unit test per validation rule; 409 conflict; identity-tampering ignored or rejected; redetect replaces segments and bumps the revision; zero-segment result → warning.
 
-**Testing / Verification**
-- Unit tests for `validation.py` rejecting mismatched IDs, omitted segments, or empty text.
-- Integration test translating Arabic segments with OPUS-MT on CPU.
+**Acceptance**
+- [ ] The client can only change timing, English, deletions and style.
+- [ ] Concurrent saves never silently overwrite each other.
 
-**Acceptance Criteria**
-- [ ] English translations are merged onto original segments.
-- [ ] Translation provider has zero authority over timestamps or IDs.
-- [ ] Runs locally on CPU without external API dependencies.
-- [ ] `data/jobs/{jobId}/translations.json` is persisted.
-
-**Dependencies**  
-Phase 12.
+**Depends on:** 15 (or a fixture result), 8.
 
 ---
 
-### Phase 14 — Subtitle Export & Artifact Persistence
+### Phase 17 — `packages/ayah-overlay` Shared Renderer
 
-**Objective**  
-Implement standard `.srt` subtitle file generation from translated segments and persist artifact metadata in the PostgreSQL `artifacts` table.
+**Branch:** `farooq/ayah-overlay`
 
-**Why this phase exists**  
-Formats the translated segments into the industry-standard subtitle file ready for video editing software like Adobe Premiere Pro.
+**Read before implementing**
+- `Export.md`: §2, §3 (all subsections), §9 (package tests), §10
+- `Data_contract.md`: §7, §8, §10
+- `Quran_data.md`: §3 (why glyph runs / page fonts)
+- `Folder_structure.md`: §4
 
-**Scope**
-- Python: `app/export/interfaces.py`, `app/export/srt.py`.
-- Backend: Artifact metadata recording in database.
-- Pipeline stage: `exporting` -> `completed`.
+**Objective**
+Framework-free `renderAyahOverlay(root, payload)` + CSS + auto-fit + font registration, and a `dist/render.html` host for export.
 
-**Files / Modules Likely Affected**
-- `services/ml-service/app/export/interfaces.py`
-- `services/ml-service/app/export/srt.py`
-- `services/ml-service/app/pipeline/stages.py`
-- `apps/api/src/modules/artifacts/artifacts.service.ts`
-- `apps/api/src/queue/job.worker.ts`
+**Files / Modules**: `packages/ayah-overlay/**`, root `package.json` workspace build
 
-**Implementation Tasks**
-1. Define `SubtitleExporter` interface in Python.
-2. Implement `SrtExporter`:
-   - sequential 1-based indexing.
-   - SRT timestamp formatting `HH:MM:SS,mmm --> HH:MM:SS,mmm` (comma separator for milliseconds).
-   - UTF-8 text formatting with standard line breaks.
-3. Save file to `data/jobs/{jobId}/output.srt`.
-4. Update pipeline stage to `exporting` then `completed`.
-5. In Node worker, insert record in PostgreSQL `artifacts` table (`id: artifact_<nanoid>`, `job_id`, `type: "srt"`, `filename: "subtitles.srt"`).
+**Tasks**
+1. Layers: dark overlay, vignette, centred text block (Arabic glyph-run spans per page font, English uppercase/small-caps), scaled shadows.
+2. Container-unit sizing (`cqmin` / `cqw`), so the layout is resolution-independent.
+3. Deterministic auto-fit for long ayahs.
+4. `FontFace` registration from `fontBaseUrl`. Await readiness. `FONT_MISSING` on failure.
+5. Bundle and select the English OFL font (with its licence).
+6. Build `dist/render.html` exposing `window.kaolOverlay.render(payload)`.
 
-**Contracts / Interfaces Introduced**
-- Standard SRT format:
-  ```text
-  1
-  00:00:04,180 --> 00:00:07,920
-  Peace be upon you and God's mercy and blessings.
-  ```
-- Artifact record in database.
+**Testing**: Playwright screenshot snapshots: short ayah, 2:282, a page-crossing ayah, basmala, all style combos, portrait and landscape.
 
-**Testing / Verification**
-- Unit test verifying SRT timestamp formatting rules (e.g., `4.18` -> `00:00:04,180`).
-- Automated syntax validation of generated `output.srt`.
+**Acceptance**
+- [ ] The same payload gives identical layout at 360 px and 1080 px (scaled).
+- [ ] No React dependency. Missing fonts fail loudly.
 
-**Acceptance Criteria**
-- [ ] `output.srt` conforms strictly to standard SRT format.
-- [ ] Milliseconds are comma-separated.
-- [ ] Numbering starts at 1 and increases sequentially.
-- [ ] Artifact record is stored in PostgreSQL and linked to `jobId`.
-
-**Dependencies**  
-Phase 13.
+**Depends on:** 6, 7 (fonts for tests).
 
 ---
 
-### Phase 15 — Result Download & Completed UI Flow
+### Phase 18 — Media Streaming, Fonts & Surah Endpoints
 
-**Objective**  
-Implement `GET /api/jobs/:jobId/result` file streaming and build the completed status UI in React.
+**Branch:** `farooq/media-font-delivery`
 
-**Why this phase exists**  
-Delivers the final `.srt` subtitle file to the user, completing the core user journey.
+**Read before implementing**
+- `Backend.md`: §4 (endpoint list), §10, §17
+- `Quran_data.md`: §8 (API + Web subsections)
+- `Data_contract.md`: §15
 
-**Scope**
-- Backend: `GET /api/jobs/:jobId/result` endpoint streaming `.srt` with proper download headers.
-- Frontend: `DownloadResultButton`, subtitle preview snippet, "Upload Another File" button.
+**Objective**
+`GET /api/jobs/:id/media` (HTTP Range), static QPC v2 fonts (whitelisted, immutable cache), `GET /api/quran/surahs`. Wire `SurahSelect` to the real endpoint.
 
-**Files / Modules Likely Affected**
-- `apps/api/src/modules/artifacts/artifacts.controller.ts`
-- `apps/web/src/features/jobs/DownloadResultButton.tsx`
-- `apps/web/src/features/jobs/SubtitlePreview.tsx`
-- `apps/web/src/features/jobs/JobStatusPage.tsx`
+**Files / Modules**: `apps/api/src/modules/{media,quran}/*`, `main.ts`, `apps/web/src/lib/api/quran.ts`
 
-**Implementation Tasks**
-1. Implement `GET /api/jobs/:jobId/result` in Express:
-   - verify job status is `completed`.
-   - set headers: `Content-Type: application/x-subrip; charset=utf-8`, `Content-Disposition: attachment; filename="<original_name>.srt"`.
-   - stream `data/jobs/{jobId}/output.srt` safely via `LocalStorageService`.
-   - return HTTP 400/404 if job is in-progress, failed, or missing.
-2. Build `DownloadResultButton` on frontend enabled only when status is `completed`.
-3. Build optional simple subtitle snippet preview component.
-4. Add "Start New Job" button to reset the upload flow.
+**Testing**: Range requests (206, bounds, invalid range); font whitelist rejects traversal and unknown names; correct MIME types; surahs count 114.
 
-**Contracts / Interfaces Introduced**
-- `GET /api/jobs/:jobId/result` -> binary/text `.srt` stream with download headers.
+**Acceptance**
+- [ ] A `<video>` can seek the source. Fonts load in the browser with long caching.
 
-**Testing / Verification**
-- Integration test downloading `.srt` from `GET /api/jobs/:jobId/result` asserting HTTP 200 and attachment header.
-- Test download request for in-progress job returns HTTP 400.
-- Manual browser download check.
-
-**Acceptance Criteria**
-- [ ] User can download `.srt` with one click upon completion.
-- [ ] Incomplete or failed jobs reject download requests.
-- [ ] Server filesystem paths are never leaked in response headers or body.
-
-**Dependencies**  
-Phase 14.
+**Depends on:** 7, 8.
 
 ---
 
-### Phase 16 — Comprehensive Error Boundaries & Failure Recovery
+### Phase 19 — Editor: Synced Preview & Style Panel
 
-**Objective**  
-Implement structured error handling across Express, BullMQ, and FastAPI to ensure all failures result in safe, non-leaking errors and terminal `failed` states.
+**Branch:** `farooq/editor-preview`
 
-**Why this phase exists**  
-Guarantees the system never hangs indefinitely and shields users from raw Python tracebacks and internal filesystem paths.
+**Read before implementing**
+- `Frontend.md`: §6, §7, §8, §16
+- `Export.md`: §4 (preview rules)
+- `Data_contract.md`: §10, §11 (Timeline shape only)
 
-**Scope**
-- Backend: Error-handling middleware, structured error mapping, bounded BullMQ retries.
-- Python: Exception handlers mapping failures to structured error responses.
-- Frontend: `ProcessingError` component with retry CTA.
+**Objective**
+Editor page with the video, the overlay mounted via `ayah-overlay` over the exact content rect, active-segment sync, on-demand fonts, and the style panel (dark toggle + slider, vignette, blur).
 
-**Files / Modules Likely Affected**
-- `apps/api/src/errors/app-error.ts`
-- `apps/api/src/errors/error-handler.middleware.ts`
-- `services/ml-service/app/errors/handlers.py`
-- `services/ml-service/app/errors/exceptions.py`
-- `apps/web/src/features/jobs/ProcessingError.tsx`
+**Files / Modules**: `apps/web/src/features/editor/{EditorPage.tsx,preview/*,style/*}`, `lib/api/timeline.ts`
 
-**Implementation Tasks**
-1. Define standardized error codes: `MEDIA_CORRUPT`, `MEDIA_UNSUPPORTED`, `ASR_FAILED`, `ALIGNMENT_FAILED`, `TRANSLATION_FAILED`, `STORAGE_ERROR`.
-2. Configure bounded BullMQ retries: only retry transient operational errors (max 2 retries); never retry deterministic failures (corrupt media, unsupported formats).
-3. Ensure every failure updates database record with `status: "failed"` and structured `error_code` / `error_message`.
-4. Sanitize public errors: completely omit Python tracebacks, internal file paths, or credentials.
-5. Build frontend `ProcessingError` component displaying clear error explanation, `jobId` for user reference, and "Try Again" action.
+**Tasks**
+1. `useVideoContentRect`, `useVideoTime` (rVFC → timeupdate fallback), binary-search active segment.
+2. `<AyahOverlay>` thin wrapper. **No layout or style logic in React.**
+3. `useQpcFonts`: register the pages in the timeline, prioritizing current and next.
+4. Style panel bound to the local draft style. CSS blur on the video.
 
-**Contracts / Interfaces Introduced**
-- Public error shape:
-  ```json
-  { "error": { "code": "MEDIA_CORRUPT", "message": "The uploaded media file could not be decoded." } }
-  ```
+**Testing**: unit tests for the content-rect math and active-segment lookup; component test for the style panel; visual check in Chromium.
 
-**Testing / Verification**
-- Submit invalid media and assert pipeline transitions to `failed` without server crash.
-- Assert `GET /api/jobs/:jobId` returns sanitized error object without tracebacks.
-- Verify frontend displays error card and halts polling.
+**Acceptance**
+- [ ] The overlay changes exactly at segment boundaries and stays aligned when resizing or letterboxed.
+- [ ] Style changes apply live.
 
-**Acceptance Criteria**
-- [ ] System handles all failures gracefully without hanging or crashing.
-- [ ] Internal file paths and stack traces are never exposed to the frontend.
-- [ ] Failed jobs show clear user-facing error message and stop polling.
-
-**Dependencies**  
-Phase 15.
+**Depends on:** 16, 17, 18.
 
 ---
 
-### Phase 17 — Workspace Cleanup & Retention Lifecycle
+### Phase 20 — Timeline Editing & Saving
 
-**Objective**  
-Implement automatic cleanup of temporary media files (`input.<ext>`, `audio.wav`) and scheduled retention expiry for completed jobs.
+**Branch:** `farooq/timeline-editor`
 
-**Why this phase exists**  
-Prevents server disk exhaustion by deleting heavy media files immediately after processing while preserving subtitle artifacts for user download.
+**Read before implementing**
+- `Frontend.md`: §9, §10, §11
+- `Data_contract.md`: §11 (server rules, to mirror client-side)
+- `Backend.md`: §7 (error responses only)
 
-**Scope**
-- Backend: Immediate post-processing cleanup hook, scheduled retention expiry task, `DELETE /api/jobs/:jobId` endpoint.
-- Python: Workspace cleanup utilities.
+**Objective**
+Timeline track (zoom, playhead, seek), draggable segment edges with clamping and snapping, inspector (nudges ±100/±250 ms, set-to-playhead, English edit / reset, delete), keyboard shortcuts, undo/redo, debounced autosave with conflict handling, and the re-detect dialog.
 
-**Files / Modules Likely Affected**
-- `apps/api/src/modules/jobs/cleanup.service.ts`
-- `apps/api/src/modules/jobs/jobs.controller.ts`
-- `services/ml-service/app/media/workspace.py`
+**Files / Modules**: `apps/web/src/features/editor/{timeline/*,inspector/*}`, `features/jobs/RedetectDialog.tsx`
 
-**Implementation Tasks**
-1. Implement immediate post-export cleanup: delete `input.<ext>` and `audio.wav` as soon as `output.srt` is successfully created.
-2. Retain intermediate JSON files (`words.json`, `segments.json`, `translations.json`) and `output.srt` during retention window for debugging and download.
-3. Implement scheduled retention cleanup task deleting workspaces older than configured retention period (e.g. `RETENTION_HOURS=24`).
-4. Implement `DELETE /api/jobs/:jobId` endpoint for explicit user-triggered cleanup.
+**Testing**: reducer unit tests (nudge, clamp, no-overlap, min duration, delete, undo/redo); autosave and 409 flow with a mocked API; redetect confirm → progress view.
 
-**Contracts / Interfaces Introduced**
-- `DELETE /api/jobs/:jobId` -> `{ "success": true }`.
-- Configurable `RETENTION_HOURS`.
+**Acceptance**
+- [ ] The client can't produce a timeline the server would reject (overlap, <200 ms).
+- [ ] Edits survive reload. Conflicts are resolved explicitly.
+- [ ] Ayah identity is not editable. Re-detect is available.
 
-**Testing / Verification**
-- Integration test: complete a job, assert `input.<ext>` and `audio.wav` are deleted while `output.srt` remains.
-- Run retention task against expired job workspace and verify folder deletion.
-
-**Acceptance Criteria**
-- [ ] Heavy source media and extracted WAV files are deleted immediately after export.
-- [ ] Expired job workspaces are cleaned automatically.
-- [ ] `DELETE /api/jobs/:jobId` purges workspace and marks job deleted.
-
-**Dependencies**  
-Phase 16.
+**Depends on:** 19.
 
 ---
 
-### Phase 18 — Translation Benchmarking & Provider Selection
+### Phase 21 — Export Rendering (Playwright PNGs)
 
-**Objective**  
-Build the offline benchmarking harness to evaluate candidate translation engines on representative project data, measuring quality, speed, and RAM, and selecting the verified production default.
+**Branch:** `farooq/export-render`
 
-**Why this phase exists**  
-Fulfills [`Translation.md`](Docs/Translation.md) requirements: the production translation provider must be chosen through empirical evaluation on project data rather than assumptions.
+**Read before implementing**
+- `Export.md`: §5, §8
+- `Data_contract.md`: §13 (`RenderExportRequest`)
+- `Quran_data.md`: §8 (Export renderer subsection)
 
-**Scope**
-- Python: `services/ml-service/evaluation/translation/` (benchmark runner, project dataset loader, metrics logger).
-- Adapters in `app/providers/translation/`:
-  - OPUS-MT (`Helsinki-NLP/opus-mt-ar-en`)
-  - M2M100 (`facebook/m2m100_418M`)
-  - NLLB (`facebook/nllb-200-distilled-600M`)
-  - Local LLM: `Qwen 4B` via Ollama/llama.cpp (evaluating contextual windows of 5–10 segments)
-- *(Note: Hybrid MT+LLM post-editing is deferred to post-MVP per user instruction).*
+**Objective**
+`OverlayRenderer` in the ML service: lazily launched Chromium loads `ayah-overlay/dist/render.html` at the frame size and writes `background.png` + one `seg_XXXX.png` per segment.
 
-**Files / Modules Likely Affected**
-- `services/ml-service/evaluation/translation/dataset.py`
-- `services/ml-service/evaluation/translation/benchmark.py`
-- `services/ml-service/evaluation/translation/metrics.py`
-- `services/ml-service/app/providers/translation/m2m100.py`
-- `services/ml-service/app/providers/translation/nllb.py`
-- `services/ml-service/app/providers/translation/qwen.py`
-- `services/ml-service/app/providers/translation/registry.py`
+**Files / Modules**: `services/ml-service/app/rendering/overlay_renderer.py`, `requirements.txt` (playwright), `scripts/check-env.ps1` (Chromium check), health (overlay bundle present)
 
-**Implementation Tasks**
-1. Assemble representative project evaluation dataset (100–300 Arabic subtitle segments with human reference English translations).
-2. Implement provider adapters for `M2M100Translator` and `NllbTranslator`.
-3. Implement `QwenTranslator` adapter querying local Qwen 4B instance with contextual batches (5–10 segments) and structured JSON output parsing.
-4. Build benchmark execution harness evaluating all candidates on identical segments.
-5. Measure and record:
-   - translation quality (meaning preservation, subtitle readability).
-   - throughput (seconds per segment).
-   - memory consumption (RAM footprint).
-   - segment/ID integrity (100% adherence to input IDs).
-6. Output comparative JSON results and select the optimal production default provider via `TRANSLATION_PROVIDER` configuration.
+**Testing**: render a 3-segment fixture; assert PNG dimensions = frame and alpha present; compare against the Phase 17 snapshots.
 
-**Contracts / Interfaces Introduced**
-- Benchmark comparison output schema:
-  ```json
-  {
-    "segmentId": "seg_000042",
-    "arabic": "...",
-    "reference": "...",
-    "opus": "...",
-    "m2m100": "...",
-    "nllb": "...",
-    "qwen": "..."
-  }
-  ```
+**Acceptance**
+- [ ] The PNGs are pixel-identical to the package snapshots for the same payload.
+- [ ] A missing bundle or font fails with a safe code.
 
-**Testing / Verification**
-- Run benchmark runner on test dataset.
-- Verify all candidates process the same segments without altering segment IDs or timestamps.
-- Validate chosen default model loads cleanly via configuration switch.
-
-**Acceptance Criteria**
-- [ ] At least three dedicated/local approaches and one local context-aware LLM are benchmarked.
-- [ ] Benchmark records comparative metrics (quality, speed, RAM).
-- [ ] Production default translator is selected based on measured results.
-- [ ] System switches translation provider seamlessly via environment variable.
-
-**Dependencies**  
-Phase 13.
+**Depends on:** 17, 12.
 
 ---
 
-### Phase 19 — End-to-End System Integration & Premiere Verification
+### Phase 22 — FFmpeg Composition, Export API & Export UI
 
-**Objective**  
-Conduct full end-to-end testing with authentic Arabic video/audio files using the benchmark-selected default translator, verifying subtitle synchronization and importing the resulting `.srt` into Adobe Premiere Pro.
+**Branch:** `farooq/mp4-export`
 
-**Why this phase exists**  
-Validates that the complete, integrated system achieves the ultimate product goal: "Arabic media in -> accurate, readable, synchronized English subtitles out".
+**Read before implementing**
+- `Export.md`: §6, §7
+- `Backend.md`: §9
+- `Frontend.md`: §12
+- `Data_contract.md`: §12
 
-**Scope**
-- Full vertical stack: React, Node API, Redis, PostgreSQL, and Python ML Service.
-- Real-world Arabic media verification and Premiere Pro import testing.
+**Objective**
+The full export flow: API snapshot + `export` queue → ML `/v1/exports` (render → ffconcat → filter graph → libx264, audio copy/AAC fallback) → artifact → download. Plus the export panel in the editor.
 
-**Files / Modules Likely Affected**
-- End-to-end test suite (`apps/api/tests/e2e/`)
-- Documentation walkthrough (`walkthrough.md`)
+**Files / Modules**: `app/compositing/{ffconcat.py,filter_graph.py,encoder.py}`, `app/api/exports.py`, `pipeline/export_pipeline.py`; `apps/api/src/modules/exports/*`, `queue/consumers/export.consumer.ts`; `apps/web/src/features/export/*`
 
-**Implementation Tasks**
-1. Execute full end-to-end integration test: upload sample Arabic media -> monitor stage progression -> download `.srt`.
-2. Inspect downloaded `.srt` in VLC / video player to verify visual speech-subtitle synchronization.
-3. Import downloaded `.srt` into Adobe Premiere Pro timeline:
-   - confirm subtitles appear on timeline without formatting errors.
-   - confirm timestamps align with speech cues.
-   - confirm Arabic-to-English translation conveys accurate meaning.
-4. Execute concurrent job test: submit 2 simultaneous jobs to verify workspace isolation and queue scheduling.
-5. Document developer startup and deployment commands in root `README.md`.
+**Testing**: pure unit tests for the ffconcat and filter-graph builders (blur on/off, gaps); a 5 s fixture export (dimensions, fps, duration, audio stream present, frame vs PNG within tolerance); API preconditions (stale revision 409, in-progress 409, empty timeline 422); download headers.
 
-**Contracts / Interfaces Introduced**
-- All canonical contracts working in complete concert.
+**Acceptance**
+- [ ] The MP4 keeps the source resolution, fps and audio. The overlay matches the preview.
+- [ ] Exports snapshot the timeline. Later edits don't affect running exports.
 
-**Testing / Verification**
-- Automated E2E test script asserting status advances to `completed` and `.srt` is downloadable.
-- Manual video playback with subtitle track enabled.
-- Manual Adobe Premiere Pro timeline import check.
-
-**Acceptance Criteria**
-- [ ] Complete pipeline runs from file upload to `.srt` download without manual intervention.
-- [ ] Subtitles match speech timing accurately during playback.
-- [ ] `.srt` file imports cleanly into Adobe Premiere Pro without syntax errors.
-- [ ] System handles concurrent jobs without workspace collisions.
-
-**Dependencies**  
-Phases 15, 16, 17, and Phase 18.
+**Depends on:** 20, 21.
 
 ---
 
-## 4. Dependency Map
+### Phase 23 — Error Boundaries, Cleanup & Job Deletion
 
-The following diagram illustrates the execution dependencies and parallel development branches across the 19 phases:
+**Branch:** `farooq/errors-cleanup`
+
+**Read before implementing**
+- `Architecture.md`: §14, §15
+- `Backend.md`: §12 (retries), §16, §17, §18
+- `Data_contract.md`: §14
+- `Frontend.md`: §15
+
+**Objective**
+Consistent error mapping (Python → Node → UI), bounded retries, `audio.wav` and `overlays/` cleanup, `DELETE /api/jobs/:id` (DB cascade + workspace), and structured logs.
+
+**Testing**: every stage failure → `failed` with a safe code; no tracebacks or paths in responses; deletion removes the DB rows and the folder; temp files are gone after success.
+
+**Acceptance**
+- [ ] No hanging jobs or exports. All errors are safe and identify the stage and whether a retry is possible.
+
+**Depends on:** 22.
+
+---
+
+### Phase 24 — Detection Evaluation & Threshold Tuning
+
+**Branch:** `farooq/detection-eval`
+
+**Read before implementing**
+- `Recitation_detection.md`: §7.3 (weights/thresholds), §9, §11
+
+**Objective**
+Labelled clip set + runner + metrics (ayah-instance P/R, boundary error, wrong-surah rate with and without a hint, real-time factor) for whisper-base vs whisper-tiny. Set the default thresholds and weights via config.
+
+**Files / Modules**: `services/ml-service/evaluation/detection/*`, `.env.example` defaults
+
+**Acceptance**
+- [ ] Results are recorded. Defaults are justified by the numbers and live in config only.
+
+**Depends on:** 15 (can start once matching works; independent of the UI phases).
+
+---
+
+### Phase 25 — End-to-End Verification
+
+**Branch:** `farooq/e2e-verification`
+
+**Read before implementing**
+- `Context.md`: "What 'Done' Looks Like"
+- `Architecture.md`: §17
+- `Export.md`: §9 (parity check)
+
+**Objective**
+Real recitation videos (portrait and landscape; with repeats and going back; with and without a hint) → detect → edit → export → visual review of the MP4 on a phone.
+
+**Tasks**
+1. Automated E2E: upload a short clip → `ready_for_review` → PUT an edit → export → download → ffprobe asserts.
+2. Preview-vs-export parity screenshot check.
+3. Manual review against the reference visual style.
+4. README startup steps verified on a clean machine (incl. `setup-quran-data`).
+
+**Acceptance**
+- [ ] Every item of Context.md "What Done Looks Like" holds.
+
+**Depends on:** 23, 24.
+
+---
+
+## 6. Dependency Map
 
 ```mermaid
 flowchart TD
-    P1["Phase 1: Monorepo Foundation & Scaffolding"] --> P2["Phase 2: Shared Contracts & Types"]
-    P2 --> P3["Phase 3: Database & Health Infrastructure"]
-    P2 --> P4["Phase 4: Storage Abstraction & Workspaces"]
-    P3 & P4 --> P5["Phase 5: Upload & Job Creation Vertical Slice"]
-    P5 --> P6["Phase 6: Queue & Worker Dispatch (BullMQ/Redis)"]
-    P6 --> P7["Phase 7: Status Polling & Progress Stepper UI"]
-    P6 & P7 --> P8["Phase 8: Python ML Service & Node Client Bridge"]
-    P8 --> P9["Phase 9: Media Validation & FFmpeg Extraction"]
-    P9 --> P10["Phase 10: Arabic ASR (faster-whisper large-v3)"]
-    P10 --> P11["Phase 11: Forced Alignment (WhisperX) & Word Model"]
-    P11 --> P12["Phase 12: Subtitle Segmentation & Arabic Reconstruction"]
-    P12 --> P13["Phase 13: Translation Engine (OPUS-MT Baseline)"]
-    P13 --> P14["Phase 14: Subtitle Export (SRT Generator)"]
-    P14 --> P15["Phase 15: Result Download & Completed UI Flow"]
-    P15 --> P16["Phase 16: Error Boundaries & Failure Recovery"]
-    P16 --> P17["Phase 17: Workspace Cleanup & Retention Lifecycle"]
-    P13 --> P18["Phase 18: Translation Benchmarking & Provider Selection"]
-    P15 & P16 & P17 & P18 --> P19["Phase 19: End-to-End System Integration & Premiere Verification"]
+    P15d["Phases 1–5 (merged)"] --> P6["6 Contracts port"]
+    P6 --> P7["7 Quran data setup"]
+    P6 --> P8["8 Job model port"]
+    P8 --> P9["9 Analysis queue"]
+    P9 --> P10["10 Progress UI"]
+    P10 --> P11["11 ML bridge"]
+    P11 --> P12["12 Media + audio"]
+    P12 --> P13["13 VAD"]
+    P13 --> P14["14 Quran ASR"]
+    P7 & P14 --> P15["15 Ayah matching"]
+    P15 & P8 --> P16["16 Timeline API + redetect"]
+    P6 & P7 --> P17["17 ayah-overlay package"]
+    P7 & P8 --> P18["18 Media/fonts/surahs"]
+    P16 & P17 & P18 --> P19["19 Editor preview + style"]
+    P19 --> P20["20 Timeline editing"]
+    P17 & P12 --> P21["21 Export rendering"]
+    P20 & P21 --> P22["22 FFmpeg export + UI"]
+    P22 --> P23["23 Errors + cleanup"]
+    P15 --> P24["24 Detection evaluation"]
+    P23 & P24 --> P25["25 E2E verification"]
 ```
 
----
-
-## 5. MVP Completion Definition
-
-The MVP is complete when a user can:
-1. Open the web application and upload an Arabic audio or video file (`.mp4`, `.wav`, `.mp3`, `.m4a`, `.mov`).
-2. Observe truthful, live stage updates as the asynchronous worker transitions through:
-   `validating_media` -> `extracting_audio` -> `transcribing` -> `aligning` -> `normalizing` -> `segmenting` -> `translating` -> `exporting` -> `completed`.
-3. Speech is transcribed using `faster-whisper large-v3` with VAD on CPU (`int8`).
-4. Timestamps are accurately aligned at the word level via `whisperx`.
-5. Words are segmented into natural, readable subtitle units using pause and punctuation boundary scoring.
-6. Arabic segments are translated into English using the empirically selected local translation provider, maintaining strict segment ID and timestamp immutability.
-7. A compliant `.srt` subtitle file is generated and downloaded via `GET /api/jobs/:jobId/result`.
-8. Temporary source media and extracted WAV files are deleted automatically after export.
-9. The `.srt` file imports directly into Adobe Premiere Pro and synchronizes with speech without manual realignment.
+Parallel tracks: **7** and **17** (data/rendering) can proceed alongside **8–14** (pipeline). **24** can run alongside the UI phases.
 
 ---
 
-## 6. Deferred / Post-MVP Work
+## 7. MVP Completion Definition
 
-The following capabilities are explicitly deferred beyond the initial MVP:
-- **Hybrid Translation & LLM Post-Editing**: Combining MT base drafts with local LLM post-editing (future task; evaluate after MVP).
-- **Web-based Subtitle Editor UI**: Interactive segment editor with media player, RTL Arabic, and LTR English editing.
-- **Speaker Diarization**: Multi-speaker identification and labeling (`app/diarization/`).
-- **Audio Enhancement**: Background noise reduction, speech isolation, and acoustic enhancement (`app/audio_enhancement/`).
-- **Remote Object Storage**: S3 / Cloudflare R2 / MinIO storage adapters (local workspace is sufficient for V1).
-- **User Authentication & Accounts**: Multi-user login, tenancy, and saved job histories.
-- **WebSocket / SSE Streaming**: Push-based progress notifications (polling is sufficient for V1).
-- **Additional Export Formats**: VTT, JSON, TXT, and bilingual SRT.
-- **GPU / CUDA Cluster Extraction**: Distributing worker pools across dedicated GPU machines.
+The MVP is complete when the user can:
+
+1. upload a recitation video, optionally choosing a Surah
+2. watch truthful stage progress through `ready_for_review`
+3. get ayahs detected across all 6,236 ayahs, including repeats, partial repeats and going back, with the Basmala shown and the Isti'adha hidden
+4. preview QPC v2 Arabic + Saheeh International over the video, in sync, with the dark overlay (slider), vignette and blur toggles
+5. nudge or drag timings, edit English, delete false positives, re-detect with a Surah hint, and have edits saved safely
+6. export an MP4 at the original resolution, fps and audio, matching the preview, and download it
+7. do all of this locally, with no external Quran API or LLM at runtime
 
 ---
 
-## 7. Open Questions & Architectural Decisions
+## 8. Deferred / Post-MVP
 
-1. **Stage Progress Communication (Node API ⟷ Python ML Service)**:
-   - *Status*: Decision required before Phase 8.
-   - *Options*: (A) Python internal callback webhook (`POST /api/internal/jobs/:jobId/stage`); (B) Server-Sent Events (SSE) streaming; (C) Discrete stage endpoints.
-   - *Action*: The Phase 8 detailed implementation plan will evaluate these options against the local architecture and select the simplest, most robust mechanism.
-2. **Initial Git Branch**:
-   - *Status*: Resolved.
-   - *Decision*: Implementation begins on branch `farooq/scaffolding`.
-3. **Arabic Normalization in V1**:
-   - *Status*: Resolved.
-   - *Decision*: In V1, normalization is a basic, conservative pass (tatweel removal, whitespace cleanup) executed within Phase 12 directly before segmentation.
-4. **Media Storage Naming**:
-   - *Status*: Resolved.
-   - *Decision*: Uploaded media is saved as `data/jobs/{jobId}/input.<validated-extension>` to handle MP4, WAV, MP3, M4A, and MOV properly.
-5. **Phase 18 Benchmarking Scope**:
-   - *Status*: Resolved.
-   - *Decision*: Hybrid translation is deferred. Phase 18 benchmarks OPUS-MT, M2M100, NLLB, and Qwen 4B on project data to select the production default translator before Phase 19 verification.
+- fade in/out transitions between ayahs
+- user-adjustable typography (sizes, position, fonts), vignette/blur strength
+- manual ayah reassignment in the timeline
+- word-by-word highlighting
+- additional translations or languages (another QUL translation keyed by `ayahKey`)
+- CTC/phoneme forced alignment for tighter boundaries
+- faster-whisper/CTranslate2 conversion of the Quran model
+- GPU workers, remote object storage, auth / multi-user
+
+---
+
+## 9. Open Questions & Decisions
+
+1. **Node↔Python progress**: *Resolved.* The ML service exposes `202` start + status polling (`Data_contract.md` §13). There are no callbacks.
+2. **Queue**: *Resolved.* BullMQ + Redis. PostgreSQL holds state.
+3. **Export text rendering**: *Resolved.* Headless Chromium renders `packages/ayah-overlay` to PNGs, and FFmpeg overlays them.
+4. **Page-crossing ayahs**: *Resolved.* `glyphRuns` per page.
+5. **Basmala / Isti'adha**: *Resolved.* Basmala shown as `kind:"basmala"`. Isti'adha, takbeer and unmatched audio are hidden.
+6. **Upload file name**: *Resolved.* `data/jobs/{jobId}/input.<ext>` (as built in Phase 5). It is kept until the job is deleted.
+7. **QUL download access**: *Open (Phase 7).* If downloads need sign-in, place the files in `data/quran/raw/` by hand. The script verifies them by checksum.
+8. **Word timestamps from the Tarteel checkpoint**: *Open (Phase 14).* Verify the DTW alignment heads, otherwise fall back to proportional timing.
+9. **English display font**: *Open (Phase 17).* Pick a self-hosted OFL font that suits uppercase/small-caps tracking.
