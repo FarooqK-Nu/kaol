@@ -37,7 +37,8 @@ Doc map (for lookup only):
    - **Frontend (`apps/web`)**: React + TS + Vite + Tailwind. Upload, progress, editor (preview, style, timeline), export. No ML, matching or FFmpeg logic.
    - **Backend (`apps/api`)**: Express + TS + Bun + Drizzle (PostgreSQL) + BullMQ (Redis). API, job/timeline/export lifecycle, edit validation, media/font serving.
    - **ML Service (`services/ml-service`)**: FastAPI. FFmpeg, silero-vad, `tarteel-ai/whisper-base-ar-quran`, ayah matching, Playwright overlay rendering, FFmpeg export.
-   - **`packages/ayah-overlay`**: the **only** place overlay layout and styling are defined. Used by both preview and export.
+   - **`packages/ayah-overlay`**: the **only** place overlay layout and styling are defined. Uses an ordered `OverlayLayer` registry, used by both preview and export.
+   - **Extensible export pipeline**: `packages/ayah-overlay` (`OverlayLayer[]`) and `services/ml-service` (`ExportContext` + ordered `VideoFilterStage[]`) follow a Pipeline + Strategy pattern so future editing stages (e.g. video border) plug in without modifying core orchestration.
 2. **Quran text is never generated.** Arabic glyphs and the default English come only from the local `data/quran/` dataset. There is no translation model or LLM.
 3. **Recitation is never assumed to be linear.** Repeats and going back are first-class.
 4. **Async everything**: BullMQ queues `analysis` and `export`. PostgreSQL is the source of truth. Polling, never fake percentages.
@@ -70,7 +71,7 @@ Export:        queued → rendering_overlays → encoding → completed   (any �
 | 5 | Media upload & job creation | ✅ merged, ported in Phase 8 |
 | 6 | Contract port: Quran editor contracts | ✅ done (`farooq/quran-contracts`) |
 | 7 | Local Quran data setup | ⏳ |
-| 8 | Job model port: upload with Surah hint, DB schema | ⏳ |
+| 8 | Job model port: upload with Surah hint, DB schema | ✅ done (`farooq/job-model-port`) |
 | 9 | Queue infrastructure & analysis worker shell | ⏳ |
 | 10 | Analysis progress polling UI | ⏳ |
 | 11 | ML service foundation & Node↔Python bridge | ⏳ |
@@ -221,8 +222,8 @@ Bring the merged upload slice and the DB in line with the new job model.
 **Testing**: transition-table unit tests; upload integration tests (with/without hint, invalid hint → 400, audio-only extension → 400); migration on a clean DB.
 
 **Acceptance**
-- [ ] `POST /api/jobs` stores `surahHint` and returns `201 {jobId, status:"queued"}`.
-- [ ] The DB matches Backend §14. The old tables and columns are gone.
+- [x] `POST /api/jobs` stores `surahHint` and returns `201 {jobId, status:"queued"}`.
+- [x] The DB matches Backend §14. The old tables and columns are gone.
 
 **Depends on:** 6.
 
@@ -451,7 +452,7 @@ Persist the detection result into an editable timeline, expose `GET/PUT /timelin
 **Tasks**
 1. On result: validate, save `detection.json`, replace the timeline (`revision += 1`), set warnings, → `ready_for_review`.
 2. `GET /timeline`.
-3. `PUT /timeline`: every rule in Data_contract §11 (revision, identity immutability, deletion by omission, bounds, ≥200 ms, no overlap, English text), applied in one transaction with optimistic concurrency.
+3. `PUT /timeline`: every rule in Data_contract §11 (revision, identity immutability, deletion by omission, bounds, ≥200 ms, no overlap, English text, and `style.brandLogo` validation), applied in one transaction with optimistic concurrency.
 4. `POST /redetect`: allowed states, set the hint, → `queued`, enqueue.
 
 **Testing**: one unit test per validation rule; 409 conflict; identity-tampering ignored or rejected; redetect replaces segments and bumps the revision; zero-segment result → warning.
@@ -475,19 +476,20 @@ Persist the detection result into an editable timeline, expose `GET/PUT /timelin
 - `Folder_structure.md`: §4
 
 **Objective**
-Framework-free `renderAyahOverlay(root, payload)` + CSS + auto-fit + font registration, and a `dist/render.html` host for export.
+Framework-free `renderAyahOverlay(root, payload)` built on an ordered `OverlayLayer` registry + CSS + auto-fit + font/image readiness, `BrandLogoSettings` contract delta in `@kaol/shared-types` + Pydantic, and a `dist/render.html` host for export.
 
-**Files / Modules**: `packages/ayah-overlay/**`, root `package.json` workspace build
+**Files / Modules**: `packages/ayah-overlay/**`, `packages/shared-types/src/timeline.ts`, `services/ml-service/app/schemas/timeline.py`, root `package.json` workspace build
 
 **Tasks**
-1. Layers: dark overlay, vignette, centred text block (Arabic glyph-run spans per page font, English uppercase/small-caps), scaled shadows.
-2. Container-unit sizing (`cqmin` / `cqw`), so the layout is resolution-independent.
-3. Deterministic auto-fit for long ayahs.
-4. `FontFace` registration from `fontBaseUrl`. Await readiness. `FONT_MISSING` on failure.
-5. Bundle and select the English OFL font (with its licence).
-6. Build `dist/render.html` exposing `window.kaolOverlay.render(payload)`.
+1. Add `BrandLogoSettings` / `BrandLogoPosition` (default `{ enabled: false, logoRef: null, position: "bottom-right" }`) to `VisualStyleSettings` in TS and Pydantic.
+2. Implement ordered `OverlayLayer` registry: `darkOverlayLayer`, `vignetteLayer`, `textBlockLayer` (Arabic glyph-run spans per page font, English uppercase/small-caps), and `brandLogoLayer` (4-corner positioning + `img.decode()` readiness).
+3. Container-unit sizing (`cqmin` / `cqw`) including brand logo padding and max size, so the layout is resolution-independent.
+4. Deterministic auto-fit for long ayahs.
+5. `FontFace` registration from `fontBaseUrl`. Await readiness. `FONT_MISSING` on failure.
+6. Bundle and select the English OFL font (with its licence).
+7. Build `dist/render.html` exposing `window.kaolOverlay.render(payload)`.
 
-**Testing**: Playwright screenshot snapshots: short ayah, 2:282, a page-crossing ayah, basmala, all style combos, portrait and landscape.
+**Testing**: Playwright screenshot snapshots: short ayah, 2:282, a page-crossing ayah, basmala, all style combos, brand logo in all 4 corners, portrait and landscape.
 
 **Acceptance**
 - [ ] The same payload gives identical layout at 360 px and 1080 px (scaled).
@@ -497,21 +499,21 @@ Framework-free `renderAyahOverlay(root, payload)` + CSS + auto-fit + font regist
 
 ---
 
-### Phase 18 — Media Streaming, Fonts & Surah Endpoints
+### Phase 18 — Media Streaming, Fonts, Surahs & Brand Logo Assets
 
 **Branch:** `farooq/media-font-delivery`
 
 **Read before implementing**
-- `Backend.md`: §4 (endpoint list), §10, §17
+- `Backend.md`: §4 (endpoint list), §10, §11, §17
 - `Quran_data.md`: §8 (API + Web subsections)
-- `Data_contract.md`: §15
+- `Data_contract.md`: §10, §14, §15
 
 **Objective**
-`GET /api/jobs/:id/media` (HTTP Range), static QPC v2 fonts (whitelisted, immutable cache), `GET /api/quran/surahs`. Wire `SurahSelect` to the real endpoint.
+`GET /api/jobs/:id/media` (HTTP Range), static QPC v2 fonts (whitelisted, immutable cache), `GET /api/quran/surahs`, and `POST`/`GET /api/assets/brand-logo` (stored in `data/assets/logos/`). Wire `SurahSelect` to the real endpoint.
 
-**Files / Modules**: `apps/api/src/modules/{media,quran}/*`, `main.ts`, `apps/web/src/lib/api/quran.ts`
+**Files / Modules**: `apps/api/src/modules/{media,quran,assets}/*`, `main.ts`, `apps/web/src/lib/api/{quran,assets}.ts`
 
-**Testing**: Range requests (206, bounds, invalid range); font whitelist rejects traversal and unknown names; correct MIME types; surahs count 114.
+**Testing**: Range requests (206, bounds, invalid range); font whitelist rejects traversal and unknown names; logo upload/serve validation (MIME, size, traversal); correct MIME types; surahs count 114.
 
 **Acceptance**
 - [ ] A `<video>` can seek the source. Fonts load in the browser with long caching.
@@ -530,15 +532,15 @@ Framework-free `renderAyahOverlay(root, payload)` + CSS + auto-fit + font regist
 - `Data_contract.md`: §10, §11 (Timeline shape only)
 
 **Objective**
-Editor page with the video, the overlay mounted via `ayah-overlay` over the exact content rect, active-segment sync, on-demand fonts, and the style panel (dark toggle + slider, vignette, blur).
+Editor page with the video, the overlay mounted via `ayah-overlay` over the exact content rect, active-segment sync, on-demand fonts, and the style panel (dark toggle + slider, vignette, blur, and brand logo upload/toggle/4-corner position).
 
 **Files / Modules**: `apps/web/src/features/editor/{EditorPage.tsx,preview/*,style/*}`, `lib/api/timeline.ts`
 
 **Tasks**
 1. `useVideoContentRect`, `useVideoTime` (rVFC → timeupdate fallback), binary-search active segment.
-2. `<AyahOverlay>` thin wrapper. **No layout or style logic in React.**
+2. `<AyahOverlay>` thin wrapper (passes `brandLogoUrl` when enabled). **No layout or style logic in React.**
 3. `useQpcFonts`: register the pages in the timeline, prioritizing current and next.
-4. Style panel bound to the local draft style. CSS blur on the video.
+4. Style panel bound to the local draft style (incl. brand logo upload, toggle, and corner selector). CSS blur on the video.
 
 **Testing**: unit tests for the content-rect math and active-segment lookup; component test for the style panel; visual check in Chromium.
 
@@ -585,7 +587,7 @@ Timeline track (zoom, playhead, seek), draggable segment edges with clamping and
 - `Quran_data.md`: §8 (Export renderer subsection)
 
 **Objective**
-`OverlayRenderer` in the ML service: lazily launched Chromium loads `ayah-overlay/dist/render.html` at the frame size and writes `background.png` + one `seg_XXXX.png` per segment.
+`OverlayRenderer` in the ML service: lazily launched Chromium loads `ayah-overlay/dist/render.html` at the frame size, resolves `style.brandLogo.logoRef` (if enabled) to a workspace-safe `file://` URL, and writes `background.png` + one `seg_XXXX.png` per segment.
 
 **Files / Modules**: `services/ml-service/app/rendering/overlay_renderer.py`, `requirements.txt` (playwright), `scripts/check-env.ps1` (Chromium check), health (overlay bundle present)
 
@@ -610,11 +612,11 @@ Timeline track (zoom, playhead, seek), draggable segment edges with clamping and
 - `Data_contract.md`: §12
 
 **Objective**
-The full export flow: API snapshot + `export` queue → ML `/v1/exports` (render → ffconcat → filter graph → libx264, audio copy/AAC fallback) → artifact → download. Plus the export panel in the editor.
+The full export flow: API snapshot + `export` queue → ML `/v1/exports` (render → `ExportContext` + extensible `VideoFilterStage` pipeline [`BlurFilterStage`, `OverlayCompositeStage`] → ffconcat → libx264, audio copy/AAC fallback) → artifact → download. Plus the export panel in the editor.
 
-**Files / Modules**: `app/compositing/{ffconcat.py,filter_graph.py,encoder.py}`, `app/api/exports.py`, `pipeline/export_pipeline.py`; `apps/api/src/modules/exports/*`, `queue/consumers/export.consumer.ts`; `apps/web/src/features/export/*`
+**Files / Modules**: `app/compositing/{context.py,ffconcat.py,filter_graph.py,encoder.py,stages/*}`, `app/api/exports.py`, `pipeline/export_pipeline.py`; `apps/api/src/modules/exports/*`, `queue/consumers/export.consumer.ts`; `apps/web/src/features/export/*`
 
-**Testing**: pure unit tests for the ffconcat and filter-graph builders (blur on/off, gaps); a 5 s fixture export (dimensions, fps, duration, audio stream present, frame vs PNG within tolerance); API preconditions (stale revision 409, in-progress 409, empty timeline 422); download headers.
+**Testing**: pure unit tests for the ffconcat builder, `FilterGraphBuilder`, and `VideoFilterStage` registration/chaining (blur on/off, custom mock stage extensibility, gaps); a 5 s fixture export (dimensions, fps, duration, audio stream present, frame vs PNG within tolerance); API preconditions (stale revision 409, in-progress 409, empty timeline 422); download headers.
 
 **Acceptance**
 - [ ] The MP4 keeps the source resolution, fps and audio. The overlay matches the preview.
@@ -727,7 +729,7 @@ The MVP is complete when the user can:
 1. upload a recitation video, optionally choosing a Surah
 2. watch truthful stage progress through `ready_for_review`
 3. get ayahs detected across all 6,236 ayahs, including repeats, partial repeats and going back, with the Basmala shown and the Isti'adha hidden
-4. preview QPC v2 Arabic + Saheeh International over the video, in sync, with the dark overlay (slider), vignette and blur toggles
+4. preview QPC v2 Arabic + Saheeh International over the video, in sync, with the dark overlay (slider), vignette, blur toggles, and optional brand logo in a chosen corner
 5. nudge or drag timings, edit English, delete false positives, re-detect with a Surah hint, and have edits saved safely
 6. export an MP4 at the original resolution, fps and audio, matching the preview, and download it
 7. do all of this locally, with no external Quran API or LLM at runtime
@@ -737,6 +739,7 @@ The MVP is complete when the user can:
 ## 8. Deferred / Post-MVP
 
 - fade in/out transitions between ayahs
+- additional `VideoFilterStage` / `OverlayLayer` pipeline stages (e.g. `BorderFilterStage` for a frame/border around the video, color grading)
 - user-adjustable typography (sizes, position, fonts), vignette/blur strength
 - manual ayah reassignment in the timeline
 - word-by-word highlighting
