@@ -21,6 +21,23 @@ if (Test-Path $venvPython) {
     Write-Host "[FAIL] ML Service Python .venv not found!" -ForegroundColor Red
 }
 
+# 3b. fontTools (needed by the Quran data build)
+if (Test-Path $venvPython) {
+    & $venvPython -c "import fontTools" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "[OK] fontTools is installed" -ForegroundColor Green
+    } else {
+        Write-Host "[WARN] fontTools missing - run pip install -r services/ml-service/requirements.txt" -ForegroundColor Yellow
+    }
+}
+
+# 3c. Quran data
+if (Test-Path "data/quran/build/ayahs.json") {
+    Write-Host "[OK] Quran data built (data/quran/build/ayahs.json)" -ForegroundColor Green
+} else {
+    Write-Host "[WARN] Quran data not built - run .\scripts\setup-quran-data.ps1" -ForegroundColor Yellow
+}
+
 # 4. Docker & Containers
 try {
     $dockerVer = docker --version

@@ -1,0 +1,67 @@
+{
+  "assets": [
+    {
+      "id": "qpc-v2-ayah-glyphs",
+      "filename": "qpc-v2-glyphs-ayah-by-ayah.json",
+      "url": null,
+      "sourcePage": "https://qul.tarteel.ai/resources/quran-script",
+      "sha256": "53ffaeb5e35fb25a272a74421793e9e0c0ea0ccdc6b0d28c05413898c023c3c9",
+      "licence": "See QUL resource page",
+      "attribution": "QUL by Tarteel (qul.tarteel.ai)"
+    },
+    {
+      "id": "qpc-v2-words",
+      "filename": "qpc-v2.json",
+      "url": null,
+      "sourcePage": "https://qul.tarteel.ai/resources/quran-script",
+      "sha256": "40964a1b7932e9a69e0dfc0d58dce3b73e30a803febda119fd6828bcb75fac98",
+      "licence": "See QUL resource page",
+      "attribution": "QUL by Tarteel (qul.tarteel.ai)"
+    },
+    {
+      "id": "imlaei-simple",
+      "filename": "imlaei-simple.json",
+      "url": null,
+      "sourcePage": "https://qul.tarteel.ai/resources/quran-script",
+      "sha256": "7219ed83c82359d472d3e82e234b0f45071298a18e07e985b80ea363e9d6d364",
+      "licence": "See QUL resource page",
+      "attribution": "QUL by Tarteel (qul.tarteel.ai)"
+    },
+    {
+      "id": "saheeh-international",
+      "filename": "saheeh-international.json",
+      "url": null,
+      "sourcePage": "https://qul.tarteel.ai/resources/translation",
+      "sha256": "7cbed343434258ed8d66aa5481ab0b9ee09ba81e97884e1bc10837db48a5fedc",
+      "licence": "Not yet confirmed on QUL",
+      "attribution": "QUL by Tarteel (qul.tarteel.ai)"
+    },
+    {
+      "id": "surahs",
+      "filename": "surahs.json",
+      "url": null,
+      "sourcePage": "https://qul.tarteel.ai/resources/surah-info",
+      "sha256": "ada09f674efd35d0c054c9b81c98d14550f6c66b77767a9173674799f675d7de",
+      "licence": "See QUL resource page",
+      "attribution": "QUL by Tarteel (qul.tarteel.ai)"
+    },
+    {
+      "id": "qpc-v2-fonts-woff2",
+      "filename": "fonts/QPC V2 Font.woff2.bz2",
+      "url": null,
+      "sourcePage": "https://qul.tarteel.ai/resources/font",
+      "sha256": "e535df82da643151e9d566691250a4a7d9ce9f8e887af89e90ec9417e070587a",
+      "licence": "See QUL resource page",
+      "attribution": "QUL by Tarteel (qul.tarteel.ai)"
+    },
+    {
+      "id": "qpc-v2-fonts-ttf",
+      "filename": "fonts/QPC V2 Font.ttf.bz2",
+      "url": null,
+      "sourcePage": "https://qul.tarteel.ai/resources/font",
+      "sha256": "9ead3836904f22324b5805c079c2911e13f384f2ca820254a36b8a22c28de555",
+      "licence": "See QUL resource page",
+      "attribution": "QUL by Tarteel (qul.tarteel.ai)"
+    }
+  ]
+}
