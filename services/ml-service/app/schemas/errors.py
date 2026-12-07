@@ -1,20 +1,18 @@
 from typing import Any, Dict, Optional
+
 from .base import AppBaseModel
 
 
 class PublicError(AppBaseModel):
-    """
-    Public sanitized error representation exposed over client APIs.
-    Contains zero stack traces or internal implementation details.
-    """
+    """Public, sanitised error: no stack traces or internal details."""
+
     code: str
     message: str
 
 
 class JobError(AppBaseModel):
-    """
-    Internal error contract used across processing pipelines, workers, and telemetry.
-    """
+    """Internal error used by the pipelines and reported to the API."""
+
     code: str
     message: str
     stage: str

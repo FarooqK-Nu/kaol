@@ -1,0 +1,14 @@
+{
+  "id": "seg_000001",
+  "kind": "basmala",
+  "surah": 56,
+  "ayah": 0,
+  "ayahKey": "basmala",
+  "pageNumber": 1,
+  "glyphRuns": [{ "pageNumber": 1, "glyphs": "ﭑ ﭒ ﭓ ﭔ" }],
+  "qpcV2Glyphs": "ﭑ ﭒ ﭓ ﭔ",
+  "englishText": "In the name of Allah, the Entirely Merciful, the Especially Merciful.",
+  "startMs": 4100,
+  "endMs": 9800,
+  "confidence": 0.97
+}

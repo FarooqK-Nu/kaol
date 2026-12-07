@@ -1,0 +1,17 @@
+{
+  "baseRevision": 3,
+  "segments": [
+    {
+      "id": "seg_000004",
+      "startMs": 61000,
+      "endMs": 69100,
+      "englishText": "And they used to say, \"When we die and become dust and bones, are we indeed to be resurrected?"
+    }
+  ],
+  "style": {
+    "darkOverlayEnabled": true,
+    "darkOverlayOpacity": 0.6,
+    "vignetteEnabled": true,
+    "blurEnabled": true
+  }
+}

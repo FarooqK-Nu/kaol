@@ -1,6 +1,1 @@
-{
-  "code": "TRANSCRIPTION_FAILED",
-  "message": "Transcription failed.",
-  "stage": "transcribing",
-  "retryable": true
-}
+{ "code": "ASR_FAILED", "message": "Speech recognition failed.", "stage": "transcribing", "retryable": true }

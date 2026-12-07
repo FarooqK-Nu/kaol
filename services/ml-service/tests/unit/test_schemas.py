@@ -1,301 +1,135 @@
 import json
 from pathlib import Path
+
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from app.schemas import (
-    Artifact,
-    ArtifactType,
-    CanonicalWord,
+    AnalyzeRequest,
+    AyahSegment,
+    AyahSegmentKind,
+    ExportArtifact,
     JobError,
-    JobProgress,
-    JobResponse,
     JobStatus,
     MediaMetadata,
+    MlTaskStatus,
     PublicError,
-    SubtitleSegment,
-    TimingQuality,
-    TimingSource,
-    AlignmentStatus,
-    TranscriptionResult,
-    TranslatedSegment,
-    TranslationInput,
-    TranslationOutput,
-    TranslationResult,
+    QuranDetectionResult,
+    RenderExportRequest,
+    SurahMeta,
+    VisualStyleSettings,
 )
 
 FIXTURES_DIR = Path(__file__).resolve().parents[4] / "packages" / "shared-types" / "fixtures"
 
 
-def load_fixture(filename: str) -> dict:
-    fixture_path = FIXTURES_DIR / filename
-    assert fixture_path.exists(), f"Fixture file not found: {fixture_path}"
-    with open(fixture_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+def load_fixture(name: str) -> dict:
+    path = FIXTURES_DIR / name
+    assert path.exists(), f"Fixture file not found: {path}"
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-class TestFixtureParity:
-    """Verifies that all shared fixtures deserialize cleanly into Pydantic models
-    and serialize back to identical camelCase JSON representations."""
+# Every shared fixture that the ML service mirrors, with its model.
+VALID_FIXTURES: list[tuple[str, type[BaseModel]]] = [
+    ("media-metadata.json", MediaMetadata),
+    ("ayah-segment.json", AyahSegment),
+    ("ayah-segment-basmala.json", AyahSegment),
+    ("ayah-segment-page-crossing.json", AyahSegment),
+    ("quran-detection-result.json", QuranDetectionResult),
+    ("visual-style-settings.json", VisualStyleSettings),
+    ("export-artifact.json", ExportArtifact),
+    ("analyze-request.json", AnalyzeRequest),
+    ("render-export-request.json", RenderExportRequest),
+    ("ml-task-status-failed.json", MlTaskStatus),
+    ("surah-meta.json", SurahMeta),
+    ("public-error.json", PublicError),
+    ("job-error.json", JobError),
+]
 
-    def test_canonical_word_aligned_fixture(self):
-        data = load_fixture("canonical-word-aligned.json")
-        model = CanonicalWord.model_validate(data)
-        assert model.id == "word_000001"
-        assert model.start == 4.18
-        assert model.end == 4.71
-        assert model.timing_source == TimingSource.WHISPERX
-        assert model.alignment_status == AlignmentStatus.ALIGNED
-        assert model.source_segment_id == 0
-
-        # Assert round-trip serialized dict with camelCase keys matches source fixture
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_canonical_word_unaligned_fixture(self):
-        data = load_fixture("canonical-word-unaligned.json")
-        model = CanonicalWord.model_validate(data)
-        assert model.id == "word_000002"
-        assert model.start is None
-        assert model.end is None
-        assert model.timing_source == TimingSource.UNKNOWN
-        assert model.alignment_status == AlignmentStatus.UNALIGNED
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_subtitle_segment_fixture(self):
-        data = load_fixture("subtitle-segment.json")
-        model = SubtitleSegment.model_validate(data)
-        assert model.id == "seg_000001"
-        assert model.sequence == 1
-        assert model.timing_quality == TimingQuality.ALIGNED
-        assert model.duration == 3.74
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_translated_segment_fixture(self):
-        data = load_fixture("translated-segment.json")
-        model = TranslatedSegment.model_validate(data)
-        assert model.id == "seg_000001"
-        assert model.english == "Peace be upon you."
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_translation_input_fixture(self):
-        data = load_fixture("translation-input.json")
-        model = TranslationInput.model_validate(data)
-        assert model.id == "seg_000001"
-        assert model.arabic == "السلام عليكم ورحمة الله وبركاته"
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_translation_output_fixture(self):
-        data = load_fixture("translation-output.json")
-        model = TranslationOutput.model_validate(data)
-        assert model.id == "seg_000001"
-        assert model.english == "Peace be upon you."
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_translation_result_fixture(self):
-        data = load_fixture("translation-result.json")
-        model = TranslationResult.model_validate(data)
-        assert len(model.segments) == 1
-        assert model.translation.provider == "opus"
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_transcription_result_fixture(self):
-        data = load_fixture("transcription-result.json")
-        model = TranscriptionResult.model_validate(data)
-        assert model.schema_version == "1.0"
-        assert model.language == "ar"
-        assert len(model.segments) == 1
-        assert len(model.words) == 1
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_media_metadata_fixture(self):
-        data = load_fixture("media-metadata.json")
-        model = MediaMetadata.model_validate(data)
-        assert model.duration_seconds == 154.82
-        assert model.sample_rate == 48000
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_public_error_fixture(self):
-        data = load_fixture("public-error.json")
-        model = PublicError.model_validate(data)
-        assert model.code == "TRANSCRIPTION_FAILED"
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_job_error_fixture(self):
-        data = load_fixture("job-error.json")
-        model = JobError.model_validate(data)
-        assert model.code == "TRANSCRIPTION_FAILED"
-        assert model.stage == "transcribing"
-        assert model.retryable is True
-
-        dumped = model.model_dump(by_alias=True, mode="json", exclude_unset=True)
-        assert dumped == data
+INVALID_FIXTURES: list[tuple[str, type[BaseModel], str]] = [
+    ("invalid/ayah-segment-end-before-start.json", AyahSegment, "at least 200 ms"),
+    ("invalid/ayah-segment-surah-115.json", AyahSegment, "less than or equal to 114"),
+    ("invalid/ayah-segment-glyph-mismatch.json", AyahSegment, "concatenation of glyphRuns"),
+    ("invalid/detection-result-overlap.json", QuranDetectionResult, "overlaps"),
+    ("invalid/visual-style-opacity-too-high.json", VisualStyleSettings, "less than or equal to 0.9"),
+]
 
 
-    def test_job_response_fixture(self):
-        data = load_fixture("job-response.json")
-        model = JobResponse.model_validate(data)
-        assert model.job_id == "job_123"
-        assert model.status == JobStatus.TRANSLATING
-        assert model.progress is not None
-        assert model.progress.stage == JobStatus.TRANSLATING
-        assert model.error is None
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
-
-    def test_artifact_fixture(self):
-        data = load_fixture("artifact.json")
-        model = Artifact.model_validate(data)
-        assert model.id == "artifact_123"
-        assert model.type == ArtifactType.SRT
-        assert model.job_id == "job_123"
-
-        dumped = model.model_dump(by_alias=True, mode="json")
-        assert dumped == data
+@pytest.mark.parametrize(("name", "model"), VALID_FIXTURES)
+def test_fixture_round_trips_in_camel_case(name: str, model: type[BaseModel]) -> None:
+    data = load_fixture(name)
+    parsed = model.model_validate(data)
+    assert parsed.model_dump(by_alias=True, mode="json", exclude_unset=True) == data
 
 
-class TestSchemaInvariants:
-    """Verifies domain constraints, prefix formats, and timing invariants."""
+@pytest.mark.parametrize(("name", "model", "message"), INVALID_FIXTURES)
+def test_invalid_fixture_is_rejected(name: str, model: type[BaseModel], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        model.model_validate(load_fixture(name))
 
-    def test_canonical_word_paired_timing_enforced(self):
-        # start without end must fail
-        with pytest.raises(ValidationError, match="start and end timestamps must both be present or both be null"):
-            CanonicalWord(
-                id="word_000001",
-                text_raw="test",
-                text_normalized="test",
-                start=1.0,
-                end=None,
-                timing_source=TimingSource.WHISPERX,
-                alignment_status=AlignmentStatus.ALIGNED,
-            )
 
-        # end without start must fail
-        with pytest.raises(ValidationError, match="start and end timestamps must both be present or both be null"):
-            CanonicalWord(
-                id="word_000001",
-                text_raw="test",
-                text_normalized="test",
-                start=None,
-                end=2.0,
-                timing_source=TimingSource.WHISPERX,
-                alignment_status=AlignmentStatus.ALIGNED,
-            )
+def segment_data(**overrides) -> dict:
+    return {**load_fixture("ayah-segment.json"), **overrides}
 
-    def test_canonical_word_timing_order_enforced(self):
-        # end <= start must fail
-        with pytest.raises(ValidationError, match="end timestamp must be strictly greater than start"):
-            CanonicalWord(
-                id="word_000001",
-                text_raw="test",
-                text_normalized="test",
-                start=2.0,
-                end=1.5,
-                timing_source=TimingSource.WHISPERX,
-                alignment_status=AlignmentStatus.ALIGNED,
-            )
 
-        # negative start must fail
-        with pytest.raises(ValidationError, match="start timestamp cannot be negative"):
-            CanonicalWord(
-                id="word_000001",
-                text_raw="test",
-                text_normalized="test",
-                start=-0.5,
-                end=1.0,
-                timing_source=TimingSource.WHISPERX,
-                alignment_status=AlignmentStatus.ALIGNED,
-            )
+class TestAyahSegment:
+    def test_parses_domain_fields(self) -> None:
+        segment = AyahSegment.model_validate(load_fixture("ayah-segment.json"))
+        assert segment.kind == AyahSegmentKind.AYAH
+        assert segment.ayah_key == "56:47"
+        assert segment.start_ms == 61240
 
-    def test_canonical_word_probability_range(self):
+    def test_rejects_fractional_milliseconds(self) -> None:
         with pytest.raises(ValidationError):
-            CanonicalWord(
-                id="word_000001",
-                text_raw="test",
-                text_normalized="test",
-                asr_probability=1.5,
-                timing_source=TimingSource.UNKNOWN,
-                alignment_status=AlignmentStatus.UNALIGNED,
-            )
+            AyahSegment.model_validate(segment_data(startMs=61240.5))
 
-    def test_id_prefix_enforcement(self):
-        # Invalid word ID prefix
+    def test_rejects_ayah_key_mismatch(self) -> None:
+        with pytest.raises(ValidationError, match="ayahKey"):
+            AyahSegment.model_validate(segment_data(ayahKey="56:48"))
+
+    def test_basmala_requires_ayah_zero(self) -> None:
+        with pytest.raises(ValidationError, match="basmala"):
+            AyahSegment.model_validate({**load_fixture("ayah-segment-basmala.json"), "ayah": 1})
+
+    def test_rejects_page_number_mismatch(self) -> None:
+        with pytest.raises(ValidationError, match="pageNumber"):
+            AyahSegment.model_validate(segment_data(pageNumber=536))
+
+    def test_rejects_unknown_fields(self) -> None:
         with pytest.raises(ValidationError):
-            CanonicalWord(
-                id="bad_000001",
-                text_raw="test",
-                text_normalized="test",
-                timing_source=TimingSource.UNKNOWN,
-                alignment_status=AlignmentStatus.UNALIGNED,
-            )
+            AyahSegment.model_validate(segment_data(arabic="نص"))
 
-        # Invalid segment ID prefix
+
+class TestDetectionResult:
+    def test_rejects_old_schema_version(self) -> None:
+        data = {**load_fixture("quran-detection-result.json"), "schemaVersion": "1.0"}
         with pytest.raises(ValidationError):
-            SubtitleSegment(
-                id="invalid_seg",
-                sequence=1,
-                start=0.0,
-                end=1.0,
-                duration=1.0,
-                arabic="نص",
-                word_ids=["word_1"],
-                timing_quality=TimingQuality.ALIGNED,
-            )
+            QuranDetectionResult.model_validate(data)
 
-        # Invalid job ID prefix
-        with pytest.raises(ValidationError):
-            JobResponse(
-                job_id="wrong_id",
-                status=JobStatus.QUEUED,
-            )
+    def test_rejects_duplicate_segment_ids(self) -> None:
+        data = load_fixture("quran-detection-result.json")
+        data["segments"][1]["id"] = data["segments"][0]["id"]
+        with pytest.raises(ValidationError, match="unique"):
+            QuranDetectionResult.model_validate(data)
 
-        # Invalid artifact ID prefix
-        with pytest.raises(ValidationError):
-            Artifact(
-                id="file_123",
-                type=ArtifactType.SRT,
-                filename="sub.srt",
-                job_id="job_123",
-            )
+    def test_rejects_segment_past_media_end(self) -> None:
+        data = load_fixture("quran-detection-result.json")
+        data["media"]["durationMs"] = 60000
+        with pytest.raises(ValidationError, match="media duration"):
+            QuranDetectionResult.model_validate(data)
 
-    def test_segment_duration_consistency(self):
-        # duration mismatch with end - start
-        with pytest.raises(ValidationError, match="does not match end - start"):
-            SubtitleSegment(
-                id="seg_000001",
-                sequence=1,
-                start=1.0,
-                end=5.0,
-                duration=1.0,  # Expected 4.0
-                arabic="نص تجريبي",
-                word_ids=["word_000001"],
-                timing_quality=TimingQuality.ALIGNED,
-            )
 
-    def test_forbid_extra_unknown_fields(self):
-        # extra="forbid" prevents unexpected fields from polluting contracts
-        with pytest.raises(ValidationError):
-            TranslationInput(
-                id="seg_000001",
-                arabic="نص",
-                context_before=["extra context"],
-            )
+def test_ml_task_status_accepts_analysis_and_export_stages() -> None:
+    assert MlTaskStatus(stage="matching_ayahs").stage == JobStatus.MATCHING_AYAHS
+    assert MlTaskStatus(stage="rendering_overlays").stage.value == "rendering_overlays"
+    with pytest.raises(ValidationError):
+        MlTaskStatus(stage="translating")
+
+
+def test_visual_style_defaults_match_contract() -> None:
+    assert VisualStyleSettings().model_dump(by_alias=True) == load_fixture("visual-style-settings.json")
+
+
+def test_analyze_request_rejects_surah_out_of_range() -> None:
+    with pytest.raises(ValidationError):
+        AnalyzeRequest(job_id="job_1", source_ref="jobs/job_1/input.mp4", surah_hint=0)

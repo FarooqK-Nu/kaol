@@ -1,0 +1,39 @@
+{
+  "jobId": "job_123",
+  "exportId": "exp_456",
+  "sourceRef": "jobs/job_123/input.mp4",
+  "outputRef": "jobs/job_123/exports/exp_456/output.mp4",
+  "media": {
+    "durationMs": 154820,
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "container": "mp4",
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "sampleRate": 48000,
+    "channels": 2
+  },
+  "segments": [
+    {
+      "id": "seg_000004",
+      "kind": "ayah",
+      "surah": 56,
+      "ayah": 47,
+      "ayahKey": "56:47",
+      "pageNumber": 535,
+      "glyphRuns": [{ "pageNumber": 535, "glyphs": "ﱁ ﱂ ﱃ ﱄ ﱅ" }],
+      "qpcV2Glyphs": "ﱁ ﱂ ﱃ ﱄ ﱅ",
+      "englishText": "And they used to say, \"When we die and become dust and bones, are we indeed to be resurrected?",
+      "startMs": 61240,
+      "endMs": 68910,
+      "confidence": 0.91
+    }
+  ],
+  "style": {
+    "darkOverlayEnabled": true,
+    "darkOverlayOpacity": 0.55,
+    "vignetteEnabled": false,
+    "blurEnabled": false
+  }
+}

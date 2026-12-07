@@ -1,0 +1,52 @@
+{
+  "schemaVersion": "2.0",
+  "jobId": "job_123",
+  "asrModel": "tarteel-ai/whisper-base-ar-quran",
+  "surahHint": 56,
+  "media": {
+    "durationMs": 154820,
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "container": "mp4",
+    "videoCodec": "h264",
+    "audioCodec": "aac",
+    "sampleRate": 48000,
+    "channels": 2
+  },
+  "segments": [
+    {
+      "id": "seg_000001",
+      "kind": "basmala",
+      "surah": 56,
+      "ayah": 0,
+      "ayahKey": "basmala",
+      "pageNumber": 1,
+      "glyphRuns": [{ "pageNumber": 1, "glyphs": "ﭑ ﭒ ﭓ ﭔ" }],
+      "qpcV2Glyphs": "ﭑ ﭒ ﭓ ﭔ",
+      "englishText": "In the name of Allah, the Entirely Merciful, the Especially Merciful.",
+      "startMs": 4100,
+      "endMs": 9800,
+      "confidence": 0.97
+    },
+    {
+      "id": "seg_000004",
+      "kind": "ayah",
+      "surah": 56,
+      "ayah": 47,
+      "ayahKey": "56:47",
+      "pageNumber": 535,
+      "glyphRuns": [{ "pageNumber": 535, "glyphs": "ﱁ ﱂ ﱃ ﱄ ﱅ" }],
+      "qpcV2Glyphs": "ﱁ ﱂ ﱃ ﱄ ﱅ",
+      "englishText": "And they used to say, \"When we die and become dust and bones, are we indeed to be resurrected?",
+      "startMs": 61240,
+      "endMs": 68910,
+      "confidence": 0.91
+    }
+  ],
+  "diagnostics": {
+    "speechRegionCount": 14,
+    "unmatchedRegionCount": 1,
+    "lowConfidenceSegmentIds": []
+  }
+}

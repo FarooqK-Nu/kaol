@@ -103,14 +103,18 @@ export class JobsService {
       updatedAt: new Date(),
     };
 
-    if (targetStatus === "completed") {
-      updates.completedAt = new Date();
+    if (targetStatus === "ready_for_review") {
+      // TODO(Phase 8): store the detection reference in the new `detection_reference` column.
       if (options.resultReference) {
         updates.resultReference = options.resultReference;
       }
     } else if (targetStatus === "failed") {
       updates.errorCode = options.errorCode || "JOB_FAILED";
       updates.errorMessage = options.errorMessage || "Processing failed";
+    } else if (targetStatus === "queued") {
+      // Re-detect: clear the previous failure.
+      updates.errorCode = null;
+      updates.errorMessage = null;
     }
 
     const updatedJob = await this.repo.updateJob(id, updates);

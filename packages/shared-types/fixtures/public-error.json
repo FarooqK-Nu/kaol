@@ -1,4 +1,1 @@
-{
-  "code": "TRANSCRIPTION_FAILED",
-  "message": "Transcription failed."
-}
+{ "code": "JOB_NOT_FOUND", "message": "Job was not found." }

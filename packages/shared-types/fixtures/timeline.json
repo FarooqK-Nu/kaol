@@ -1,0 +1,27 @@
+{
+  "jobId": "job_123",
+  "revision": 3,
+  "segments": [
+    {
+      "id": "seg_000004",
+      "kind": "ayah",
+      "surah": 56,
+      "ayah": 47,
+      "ayahKey": "56:47",
+      "pageNumber": 535,
+      "glyphRuns": [{ "pageNumber": 535, "glyphs": "ﱁ ﱂ ﱃ ﱄ ﱅ" }],
+      "qpcV2Glyphs": "ﱁ ﱂ ﱃ ﱄ ﱅ",
+      "englishText": "And they used to say, \"When we die and become dust and bones, are we indeed to be resurrected?",
+      "startMs": 61240,
+      "endMs": 68910,
+      "confidence": 0.91
+    }
+  ],
+  "style": {
+    "darkOverlayEnabled": true,
+    "darkOverlayOpacity": 0.6,
+    "vignetteEnabled": true,
+    "blurEnabled": false
+  },
+  "updatedAt": "2026-12-07T10:15:00.000Z"
+}

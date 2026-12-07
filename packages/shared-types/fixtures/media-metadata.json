@@ -1,6 +1,10 @@
 {
-  "durationSeconds": 154.82,
+  "durationMs": 154820,
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
   "container": "mp4",
+  "videoCodec": "h264",
   "audioCodec": "aac",
   "sampleRate": 48000,
   "channels": 2

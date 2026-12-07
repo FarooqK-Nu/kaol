@@ -1,169 +1,157 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  Artifact,
-  ArtifactType,
-  CanonicalWord,
-  JobError,
-  JobResponse,
-  JobStatus,
-  MediaMetadata,
-  PublicError,
-  SubtitleSegment,
-  TimingQuality,
-  TimingSource,
-  AlignmentStatus,
-  TranscriptionResult,
-  TranslatedSegment,
-  TranslationInput,
-  TranslationOutput,
-  TranslationResult,
+import {
+  DEFAULT_VISUAL_STYLE,
+  MAX_DARK_OVERLAY_OPACITY,
+  MIN_SEGMENT_DURATION_MS,
+  type AnalyzeRequest,
+  type AyahSegment,
+  type ExportArtifact,
+  type ExportJobInput,
+  type ExportJobResponse,
+  type JobCreateResponse,
+  type JobError,
+  type JobResponse,
+  type MediaMetadata,
+  type MlTaskStatus,
+  type PublicError,
+  type QuranDetectionResult,
+  type RedetectInput,
+  type RenderExportRequest,
+  type SurahMeta,
+  type Timeline,
+  type TimelineUpdateInput,
+  type VisualStyleSettings,
 } from "../src";
 
-import alignedWordJson from "../fixtures/canonical-word-aligned.json";
-import unalignedWordJson from "../fixtures/canonical-word-unaligned.json";
-import subtitleSegmentJson from "../fixtures/subtitle-segment.json";
-import translatedSegmentJson from "../fixtures/translated-segment.json";
-import translationInputJson from "../fixtures/translation-input.json";
-import translationOutputJson from "../fixtures/translation-output.json";
-import translationResultJson from "../fixtures/translation-result.json";
-import transcriptionResultJson from "../fixtures/transcription-result.json";
-import mediaMetadataJson from "../fixtures/media-metadata.json";
-import publicErrorJson from "../fixtures/public-error.json";
+import analyzeRequestJson from "../fixtures/analyze-request.json";
+import ayahSegmentJson from "../fixtures/ayah-segment.json";
+import basmalaSegmentJson from "../fixtures/ayah-segment-basmala.json";
+import pageCrossingSegmentJson from "../fixtures/ayah-segment-page-crossing.json";
+import exportArtifactJson from "../fixtures/export-artifact.json";
+import exportJobInputJson from "../fixtures/export-job-input.json";
+import exportJobResponseJson from "../fixtures/export-job-response.json";
+import jobCreateResponseJson from "../fixtures/job-create-response.json";
 import jobErrorJson from "../fixtures/job-error.json";
 import jobResponseJson from "../fixtures/job-response.json";
-import artifactJson from "../fixtures/artifact.json";
+import mediaMetadataJson from "../fixtures/media-metadata.json";
+import mlTaskStatusFailedJson from "../fixtures/ml-task-status-failed.json";
+import publicErrorJson from "../fixtures/public-error.json";
+import detectionResultJson from "../fixtures/quran-detection-result.json";
+import redetectInputJson from "../fixtures/redetect-input.json";
+import renderExportRequestJson from "../fixtures/render-export-request.json";
+import surahMetaJson from "../fixtures/surah-meta.json";
+import timelineJson from "../fixtures/timeline.json";
+import timelineUpdateInputJson from "../fixtures/timeline-update-input.json";
+import visualStyleJson from "../fixtures/visual-style-settings.json";
 
-describe("Shared Contracts Compile-time Conformance", () => {
-  test("CanonicalWord correctly types paired and unaligned timing", () => {
-    const aligned: CanonicalWord = {
-      ...alignedWordJson,
-      timingSource: alignedWordJson.timingSource as TimingSource,
-      alignmentStatus: alignedWordJson.alignmentStatus as AlignmentStatus,
-    };
-    expect(aligned.start).toBe(4.18);
-    expect(aligned.end).toBe(4.71);
+/**
+ * JSON imports infer `string` where contracts use literal unions ("ayah" | "basmala").
+ * Widen<T> relaxes literals to their base type but keeps every field, its optionality
+ * and nullability, so a fixture with a missing, renamed or mistyped field fails to compile.
+ */
+type Widen<T> = T extends string
+  ? string
+  : T extends number
+    ? number
+    : T extends boolean
+      ? boolean
+      : T extends readonly (infer U)[]
+        ? Widen<U>[]
+        : T extends object
+          ? { [K in keyof T]: Widen<T[K]> }
+          : T;
 
-    const unaligned: CanonicalWord = {
-      ...unalignedWordJson,
-      start: null,
-      end: null,
-      timingSource: unalignedWordJson.timingSource as TimingSource,
-      alignmentStatus: unalignedWordJson.alignmentStatus as AlignmentStatus,
-    };
-    expect(unaligned.start).toBeNull();
-    expect(unaligned.end).toBeNull();
+function expectSegmentInvariants(segment: Widen<AyahSegment>): void {
+  expect(segment.id.startsWith("seg_")).toBe(true);
+  expect(segment.qpcV2Glyphs).toBe(segment.glyphRuns.map((run) => run.glyphs).join(""));
+  expect(segment.pageNumber).toBe(segment.glyphRuns[0]?.pageNumber);
+  expect(segment.endMs - segment.startMs).toBeGreaterThanOrEqual(MIN_SEGMENT_DURATION_MS);
+  expect(Number.isInteger(segment.startMs) && Number.isInteger(segment.endMs)).toBe(true);
+}
+
+function expectSortedNonOverlapping(segments: Widen<AyahSegment>[]): void {
+  for (let i = 1; i < segments.length; i++) {
+    expect(segments[i - 1]!.endMs).toBeLessThanOrEqual(segments[i]!.startMs);
+  }
+}
+
+describe("Fixtures conform to the TypeScript contracts", () => {
+  test("job contracts", () => {
+    const job: Widen<JobResponse> = jobResponseJson;
+    const created: Widen<JobCreateResponse> = jobCreateResponseJson;
+    const redetect: Widen<RedetectInput> = redetectInputJson;
+    const media: Widen<MediaMetadata> = mediaMetadataJson;
+
+    expect(job.status).toBe("ready_for_review");
+    expect(created.status).toBe("queued");
+    expect(redetect.surahHint).toBe(56);
+    expect(Number.isInteger(media.durationMs)).toBe(true);
   });
 
-  test("Compile-time type assertions verify schema constraints", () => {
-    // Negative test 1: Unpaired timing (start present, end null) must be rejected
-    // @ts-expect-error - Must reject start without end
-    const _invalidUnpairedStart: CanonicalWord = {
-      id: "word_000001",
-      textRaw: "test",
-      textNormalized: "test",
-      start: 1.0,
-      end: null,
-      asrProbability: 0.9,
-      timingSource: "whisperx",
-      alignmentStatus: "aligned",
-      sourceSegmentId: 0,
-    };
+  test("ayah segments satisfy the contract invariants", () => {
+    const segments: Widen<AyahSegment>[] = [ayahSegmentJson, basmalaSegmentJson, pageCrossingSegmentJson];
+    segments.forEach(expectSegmentInvariants);
 
-    // Negative test 2: Unpaired timing (start null, end present) must be rejected
-    // @ts-expect-error - Must reject end without start
-    const _invalidUnpairedEnd: CanonicalWord = {
-      id: "word_000001",
-      textRaw: "test",
-      textNormalized: "test",
-      start: null,
-      end: 2.0,
-      asrProbability: 0.9,
-      timingSource: "whisperx",
-      alignmentStatus: "aligned",
-      sourceSegmentId: 0,
-    };
+    const basmala: Widen<AyahSegment> = basmalaSegmentJson;
+    expect(basmala.kind).toBe("basmala");
+    expect(basmala.ayah).toBe(0);
+    expect(basmala.ayahKey).toBe("basmala");
 
-    // Negative test 3: TranslationInput must not accept extraneous context fields
-    const _invalidInput: TranslationInput = {
-      id: "seg_000001",
-      arabic: "test",
-      // @ts-expect-error - TranslationInput has no contextBefore
-      contextBefore: ["prior text"],
-    };
-
-
-    void [_invalidUnpairedStart, _invalidUnpairedEnd, _invalidInput];
+    const pageCrossing: Widen<AyahSegment> = pageCrossingSegmentJson;
+    expect(pageCrossing.glyphRuns.length).toBe(2);
   });
 
-  test("All JSON fixtures map cleanly to TypeScript contract types", () => {
-    const segment: SubtitleSegment = {
-      ...subtitleSegmentJson,
-      timingQuality: subtitleSegmentJson.timingQuality as TimingQuality,
-    };
-    expect(segment.id).toBe("seg_000001");
+  test("detection result", () => {
+    const result: Widen<QuranDetectionResult> = detectionResultJson;
+    expect(result.schemaVersion).toBe("2.0");
+    result.segments.forEach(expectSegmentInvariants);
+    expectSortedNonOverlapping(result.segments);
+  });
 
-    const translatedSegment: TranslatedSegment = {
-      ...translatedSegmentJson,
-      timingQuality: translatedSegmentJson.timingQuality as TimingQuality,
-    };
-    expect(translatedSegment.english).toBe("Peace be upon you.");
+  test("timeline and style", () => {
+    const timeline: Widen<Timeline> = timelineJson;
+    const update: Widen<TimelineUpdateInput> = timelineUpdateInputJson;
+    const style: Widen<VisualStyleSettings> = visualStyleJson;
 
-    const translationInput: TranslationInput = translationInputJson;
-    expect(translationInput.arabic).toBe("السلام عليكم ورحمة الله وبركاته");
+    expectSortedNonOverlapping(timeline.segments);
+    expect(update.baseRevision).toBe(timeline.revision);
+    expect(style).toEqual({ ...DEFAULT_VISUAL_STYLE });
+    expect(timeline.style.darkOverlayOpacity).toBeLessThanOrEqual(MAX_DARK_OVERLAY_OPACITY);
+  });
 
-    const translationOutput: TranslationOutput = translationOutputJson;
-    expect(translationOutput.english).toBe("Peace be upon you.");
+  test("export and ML bridge contracts", () => {
+    const exportInput: Widen<ExportJobInput> = exportJobInputJson;
+    const exportResponse: Widen<ExportJobResponse> = exportJobResponseJson;
+    const artifact: Widen<ExportArtifact> = exportArtifactJson;
+    const analyze: Widen<AnalyzeRequest> = analyzeRequestJson;
+    const render: Widen<RenderExportRequest> = renderExportRequestJson;
+    const taskStatus: Widen<MlTaskStatus> = mlTaskStatusFailedJson;
 
-    const translationResult: TranslationResult = {
-      ...translationResultJson,
-      segments: translationResultJson.segments.map((s) => ({
-        ...s,
-        timingQuality: s.timingQuality as TimingQuality,
-      })),
-    };
-    expect(translationResult.translation.provider).toBe("opus");
+    expect(exportResponse.timelineRevision).toBe(exportInput.timelineRevision);
+    expect(artifact.mimeType).toBe("video/mp4");
+    expect(analyze.sourceRef.startsWith("jobs/")).toBe(true);
+    expect(render.outputRef.startsWith("jobs/")).toBe(true);
+    expect(taskStatus.error?.retryable).toBe(true);
+  });
 
-    const transcriptionResult: TranscriptionResult = {
-      ...transcriptionResultJson,
-      schemaVersion: transcriptionResultJson.schemaVersion as "1.0",
-      language: transcriptionResultJson.language as "ar",
-      segments: transcriptionResultJson.segments.map((s) => ({
-        ...s,
-        timingQuality: s.timingQuality as TimingQuality,
-      })),
-      words: transcriptionResultJson.words.map((w) => ({
-        ...w,
-        timingSource: w.timingSource as TimingSource,
-        alignmentStatus: w.alignmentStatus as AlignmentStatus,
-      })),
-    };
-    expect(transcriptionResult.schemaVersion).toBe("1.0");
+  test("errors and Quran metadata", () => {
+    const publicError: Widen<PublicError> = publicErrorJson;
+    const jobError: Widen<JobError> = jobErrorJson;
+    const surah: Widen<SurahMeta> = surahMetaJson;
 
-    const mediaMetadata: MediaMetadata = mediaMetadataJson;
-    expect(mediaMetadata.durationSeconds).toBe(154.82);
+    expect(publicError.code).toBe("JOB_NOT_FOUND");
+    expect(jobError.stage).toBe("transcribing");
+    expect(surah.ayahCount).toBe(7);
+  });
 
-    const publicError: PublicError = publicErrorJson;
-    expect(publicError.code).toBe("TRANSCRIPTION_FAILED");
+  test("compile-time rejections", () => {
+    // @ts-expect-error - unknown job status
+    const _badStatus: JobResponse["status"] = "completed";
+    // @ts-expect-error - the client cannot edit ayah identity through the timeline
+    const _badEdit: TimelineUpdateInput["segments"][number] = { id: "seg_1", startMs: 0, endMs: 300, englishText: "x", ayahKey: "1:1" };
+    // @ts-expect-error - times are integer ms, the old `start` field is gone
+    const _badSegment: Pick<AyahSegment, "startMs"> = { start: 1.5 };
 
-    const jobError: JobError = {
-      ...jobErrorJson,
-      stage: jobErrorJson.stage as JobStatus,
-    };
-    expect(jobError.retryable).toBe(true);
-
-    const jobResponse: JobResponse = {
-      ...jobResponseJson,
-      status: jobResponseJson.status as JobStatus,
-      progress: {
-        stage: jobResponseJson.progress.stage as JobStatus,
-      },
-    };
-    expect(jobResponse.jobId).toBe("job_123");
-
-    const artifact: Artifact = {
-      ...artifactJson,
-      type: artifactJson.type as ArtifactType,
-    };
-    expect(artifact.type).toBe("srt");
+    void [_badStatus, _badEdit, _badSegment];
   });
 });
