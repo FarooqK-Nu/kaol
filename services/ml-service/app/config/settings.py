@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     ml_host: str = "127.0.0.1"
     ml_port: int = 8000
     workspace_dir: str = "data/jobs"
+    quran_data_dir: str = "data/quran"
 
     model_config = SettingsConfigDict(
         env_file=str(REPO_ROOT / ".env"),
@@ -17,15 +18,20 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    def resolve_workspace_root(self, custom_workspace: str | Path | None = None) -> Path:
-        target = str(custom_workspace or self.workspace_dir)
+    @staticmethod
+    def _resolve_repo_path(target: str | Path) -> Path:
         path_obj = Path(target)
         if path_obj.is_absolute():
             return path_obj.resolve()
 
         # Strip any leading directory climbs if set relative to services/ml-service in legacy .env
-        cleaned_rel = re.sub(r"^(\.\.[/\\])+", "", target)
+        cleaned_rel = re.sub(r"^(\.\.[/\\])+", "", str(target))
         return (REPO_ROOT / cleaned_rel).resolve()
 
+    def resolve_workspace_root(self, custom_workspace: str | Path | None = None) -> Path:
+        return self._resolve_repo_path(custom_workspace or self.workspace_dir)
+
+    def resolve_quran_data_dir(self, custom_dir: str | Path | None = None) -> Path:
+        return self._resolve_repo_path(custom_dir or self.quran_data_dir)
 
 settings = Settings()

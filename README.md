@@ -54,7 +54,7 @@ bun install
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/setup-quran-data.ps1
 ```
-This downloads or locates the QUL assets listed in `scripts/quran-data/manifest.json`, verifies them, and builds `data/quran/`.
+This downloads or locates the QUL assets listed in `scripts/quran-data/manifest.json`, verifies them, and builds `data/quran/`. QUL downloads may need a sign-in: if a file is missing, the script names it; download it by hand into `data/quran/raw/` and re-run (add `-offline` to skip downloads).
 
 ### 5. Run Development Servers
 - **Backend API**: `bun run dev:api` (http://localhost:3000)
