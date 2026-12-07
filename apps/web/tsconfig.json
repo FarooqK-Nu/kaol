@@ -19,7 +19,8 @@
     "emitDeclarationOnly": true,
     "outDir": "./dist"
   },
-  "include": ["src"],
+  "include": ["src", "src/**/*.json"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"],
   "references": [
     { "path": "./tsconfig.node.json" },
     { "path": "../../packages/shared-types" }

@@ -1,3 +1,6 @@
+export const SUPPORTED_VIDEO_EXTENSIONS = [".mp4", ".mov", ".mkv", ".webm"] as const;
+export type SupportedVideoExtension = (typeof SUPPORTED_VIDEO_EXTENSIONS)[number];
+
 /** Metadata extracted from the source video via ffprobe. All times are integer ms. */
 export interface MediaMetadata {
   durationMs: number;

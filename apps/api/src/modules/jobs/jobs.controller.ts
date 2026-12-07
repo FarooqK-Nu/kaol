@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import type { JobCreateResponse } from "@kaol/shared-types";
 import { jobsService } from "./jobs.service";
 import { parseMultipartUpload, UploadError } from "../../middleware/upload.middleware";
 
@@ -17,10 +18,12 @@ export async function createJobHandler(
     });
     // console.log(`job queued: ${JSON.stringify(job)}`);
 
-    res.status(201).json({
+    const responseBody: JobCreateResponse = {
       jobId: job.id,
-      status: job.status,
-    });
+      status: "queued",
+    };
+
+    res.status(201).json(responseBody);
   } catch (err: unknown) {
     if (err instanceof UploadError) {
       res.status(err.statusCode).json({

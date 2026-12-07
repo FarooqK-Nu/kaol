@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { JobCreateResponse, SurahMeta } from "@kaol/shared-types";
 import { MediaDropzone } from "./MediaDropzone";
-import { createJob, type CreateJobResponse, ApiError } from "../../lib/api/jobs";
-import { FileVideo, FileAudio, X, Loader2, AlertCircle } from "lucide-react";
+import { SurahSelect } from "./SurahSelect";
+import { createJob, ApiError } from "../../lib/api/jobs";
+import { fetchSurahs } from "../../lib/api/quran";
+import { FileVideo, X, Loader2, AlertCircle } from "lucide-react";
 
 interface UploadFormProps {
-  onJobCreated: (job: CreateJobResponse, file: File) => void;
+  onJobCreated: (job: JobCreateResponse, file: File) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -15,11 +18,25 @@ function formatBytes(bytes: number): string {
 
 export function UploadForm({ onJobCreated }: UploadFormProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [surahHint, setSurahHint] = useState<number | null>(null);
+  const [surahs, setSurahs] = useState<SurahMeta[]>([]);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadPercent, setUploadPercent] = useState<number>(0);
   const [loadedBytes, setLoadedBytes] = useState<number>(0);
   const [totalBytes, setTotalBytes] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchSurahs().then((data) => {
+      if (!cancelled) {
+        setSurahs(data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleFileSelected = (file: File) => {
     setSelectedFile(file);
@@ -50,6 +67,7 @@ export function UploadForm({ onJobCreated }: UploadFormProps) {
     try {
       const response = await createJob(
         selectedFile,
+        surahHint,
         (percent, loaded, total) => {
           setUploadPercent(percent);
           setLoadedBytes(loaded);
@@ -70,12 +88,15 @@ export function UploadForm({ onJobCreated }: UploadFormProps) {
     }
   };
 
-  const isVideo = selectedFile?.type.startsWith("video") ||
-    selectedFile?.name.endsWith(".mp4") ||
-    selectedFile?.name.endsWith(".mov");
-
   return (
     <div className="w-full space-y-5">
+      <SurahSelect
+        value={surahHint}
+        onChange={setSurahHint}
+        surahs={surahs}
+        disabled={isUploading}
+      />
+
       {!selectedFile ? (
         <MediaDropzone onFileSelected={handleFileSelected} disabled={isUploading} />
       ) : (
@@ -83,14 +104,14 @@ export function UploadForm({ onJobCreated }: UploadFormProps) {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100">
-                {isVideo ? <FileVideo className="h-5 w-5" /> : <FileAudio className="h-5 w-5" />}
+                <FileVideo className="h-5 w-5" />
               </div>
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-slate-800">
                   {selectedFile.name}
                 </p>
                 <p className="text-xs text-slate-500">
-                  {formatBytes(selectedFile.size)} • {isVideo ? "Video" : "Audio"}
+                  {formatBytes(selectedFile.size)} • Video
                 </p>
               </div>
             </div>
@@ -147,7 +168,7 @@ export function UploadForm({ onJobCreated }: UploadFormProps) {
                   <span>Streaming media directly to storage...</span>
                 </>
               ) : (
-                <span>Start Subtitling Job</span>
+                <span>Start detection</span>
               )}
             </button>
           </div>

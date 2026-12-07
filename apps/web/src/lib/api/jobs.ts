@@ -1,9 +1,4 @@
-import type { JobStatus, PublicError } from "@kaol/shared-types";
-
-export interface CreateJobResponse {
-  jobId: string;
-  status: JobStatus;
-}
+import type { JobCreateResponse, PublicError } from "@kaol/shared-types";
 
 export type ProgressCallback = (percent: number, loadedBytes: number, totalBytes: number) => void;
 
@@ -23,11 +18,15 @@ export class ApiError extends Error {
  */
 export function createJob(
   file: File,
+  surahHint: number | null = null,
   onProgress?: ProgressCallback
-): Promise<CreateJobResponse> {
+): Promise<JobCreateResponse> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
+    if (surahHint !== null) {
+      formData.append("surahHint", String(surahHint));
+    }
     formData.append("file", file);
 
     xhr.open("POST", "/api/jobs", true);
@@ -45,7 +44,7 @@ export function createJob(
       try {
         const responseData = JSON.parse(xhr.responseText);
         if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(responseData as CreateJobResponse);
+          resolve(responseData as JobCreateResponse);
         } else {
           const publicError = (responseData as { error?: PublicError }).error;
           const code = publicError?.code || "UPLOAD_FAILED";

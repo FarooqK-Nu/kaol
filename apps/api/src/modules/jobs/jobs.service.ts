@@ -4,10 +4,12 @@ import type { JobStatus } from "@kaol/shared-types";
 import { jobRepository, type JobRepository } from "./jobs.repository";
 import { isValidJobTransition, InvalidJobTransitionError } from "./jobs.transitions";
 import type { JobSelectModel } from "../../database/schema/jobs";
+import type { UploadFields } from "../../middleware/upload.middleware";
 import { LocalStorageService, type StorageService } from "../../storage";
 
 export interface CreateJobInput {
   id?: string;
+  surahHint?: number | null;
   sourceFilename?: string;
   sourceMediaReference?: string;
 }
@@ -16,11 +18,12 @@ export interface CreateJobFromStreamInput {
   originalFilename: string;
   extension: string;
   stream: Readable;
-  done?: Promise<void>;
+  done?: Promise<UploadFields>;
+  surahHint?: number | null;
 }
 
 export interface TransitionOptions {
-  resultReference?: string;
+  detectionReference?: string;
   errorCode?: string;
   errorMessage?: string;
 }
@@ -40,6 +43,7 @@ export class JobsService {
     return this.repo.createJob({
       id,
       status: "queued",
+      surahHint: input.surahHint ?? null,
       sourceFilename: input.sourceFilename,
       sourceMediaReference: input.sourceMediaReference,
       createdAt: new Date(),
@@ -53,10 +57,12 @@ export class JobsService {
 
     await this.storage.createJobWorkspace(id);
 
+    let resolvedSurahHint: number | null = input.surahHint ?? null;
     try {
       await this.storage.saveStream(id, filename, input.stream);
       if (input.done) {
-        await input.done;
+        const fields = await input.done;
+        resolvedSurahHint = fields.surahHint;
       }
     } catch (err) {
       await this.storage.cleanupJob(id).catch(() => {});
@@ -69,6 +75,7 @@ export class JobsService {
       return await this.repo.createJob({
         id,
         status: "queued",
+        surahHint: resolvedSurahHint,
         sourceFilename: input.originalFilename,
         sourceMediaReference,
         createdAt: new Date(),
@@ -104,9 +111,8 @@ export class JobsService {
     };
 
     if (targetStatus === "ready_for_review") {
-      // TODO(Phase 8): store the detection reference in the new `detection_reference` column.
-      if (options.resultReference) {
-        updates.resultReference = options.resultReference;
+      if (options.detectionReference) {
+        updates.detectionReference = options.detectionReference;
       }
     } else if (targetStatus === "failed") {
       updates.errorCode = options.errorCode || "JOB_FAILED";

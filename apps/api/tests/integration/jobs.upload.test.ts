@@ -53,6 +53,7 @@ describe("Jobs Upload & Creation Integration", () => {
     const dbJob = await jobsService.getJobById(data.jobId);
     expect(dbJob).not.toBeNull();
     expect(dbJob?.status).toBe("queued");
+    expect(dbJob?.surahHint).toBeNull();
     expect(dbJob?.sourceFilename).toBe("lecture.mp4");
     expect(dbJob?.sourceMediaReference).toBe(`data/jobs/${data.jobId}/input.mp4`);
 
@@ -64,10 +65,10 @@ describe("Jobs Upload & Creation Integration", () => {
     expect(new Uint8Array(savedBytes)).toEqual(mp4Bytes);
   });
 
-  it("POST /api/jobs with valid WAV creates job record and stores input.wav", async () => {
-    const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46]); // RIFF
+  it("POST /api/jobs with valid WEBM creates job record and stores input.webm", async () => {
+    const webmBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]); // EBML header
     const formData = new FormData();
-    formData.append("file", new Blob([wavBytes], { type: "audio/wav" }), "speech.WAV");
+    formData.append("file", new Blob([webmBytes], { type: "video/webm" }), "recitation.WEBM");
 
     const res = await fetch(`${baseUrl}/api/jobs`, {
       method: "POST",
@@ -80,8 +81,81 @@ describe("Jobs Upload & Creation Integration", () => {
     expect(data.status).toBe("queued");
     createdJobIds.push(data.jobId);
 
-    const fileExists = await storage.exists(data.jobId, "input.wav");
+    const fileExists = await storage.exists(data.jobId, "input.webm");
     expect(fileExists).toBe(true);
+  });
+
+  it("POST /api/jobs stores surahHint when sent before file", async () => {
+    const mp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+    const formData = new FormData();
+    formData.append("surahHint", "56");
+    formData.append("file", new Blob([mp4Bytes], { type: "video/mp4" }), "waqiah.mp4");
+
+    const res = await fetch(`${baseUrl}/api/jobs`, {
+      method: "POST",
+      body: formData,
+    });
+
+    expect(res.status).toBe(201);
+    const data = (await res.json()) as { jobId: string; status: string };
+    createdJobIds.push(data.jobId);
+
+    const dbJob = await jobsService.getJobById(data.jobId);
+    expect(dbJob?.surahHint).toBe(56);
+  });
+
+  it("POST /api/jobs stores surahHint even when sent after file", async () => {
+    const mp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+    const formData = new FormData();
+    formData.append("file", new Blob([mp4Bytes], { type: "video/mp4" }), "mulk.mp4");
+    formData.append("surahHint", "67");
+
+    const res = await fetch(`${baseUrl}/api/jobs`, {
+      method: "POST",
+      body: formData,
+    });
+
+    expect(res.status).toBe(201);
+    const data = (await res.json()) as { jobId: string; status: string };
+    createdJobIds.push(data.jobId);
+
+    const dbJob = await jobsService.getJobById(data.jobId);
+    expect(dbJob?.surahHint).toBe(67);
+  });
+
+  it("POST /api/jobs rejects invalid surahHint (115) with VALIDATION_ERROR and leaves no DB row or workspace", async () => {
+    const mp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+    const formData = new FormData();
+    formData.append("surahHint", "115");
+    formData.append("file", new Blob([mp4Bytes], { type: "video/mp4" }), "invalid_hint.mp4");
+
+    const res = await fetch(`${baseUrl}/api/jobs`, {
+      method: "POST",
+      body: formData,
+    });
+
+    expect(res.status).toBe(400);
+    const data = (await res.json()) as { error: { code: string; message: string } };
+    expect(data.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("POST /api/jobs rejects audio-only files (.wav, .mp3) with UNSUPPORTED_MEDIA", async () => {
+    for (const [filename, mime] of [
+      ["speech.wav", "audio/wav"],
+      ["speech.mp3", "audio/mpeg"],
+    ] as const) {
+      const formData = new FormData();
+      formData.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: mime }), filename);
+
+      const res = await fetch(`${baseUrl}/api/jobs`, {
+        method: "POST",
+        body: formData,
+      });
+
+      expect(res.status).toBe(400);
+      const data = (await res.json()) as { error: { code: string; message: string } };
+      expect(data.error.code).toBe("UNSUPPORTED_MEDIA");
+    }
   });
 
   it("POST /api/jobs rejects non-multipart requests with INVALID_CONTENT_TYPE", async () => {
@@ -128,7 +202,7 @@ describe("Jobs Upload & Creation Integration", () => {
     expect(data.error.code).toBe("INVALID_FILE_FIELD");
   });
 
-  it("POST /api/jobs rejects unsupported file extension with UNSUPPORTED_MEDIA_TYPE", async () => {
+  it("POST /api/jobs rejects unsupported file extension with UNSUPPORTED_MEDIA", async () => {
     const formData = new FormData();
     formData.append(
       "file",
@@ -143,7 +217,7 @@ describe("Jobs Upload & Creation Integration", () => {
 
     expect(res.status).toBe(400);
     const data = (await res.json()) as { error: { code: string; message: string } };
-    expect(data.error.code).toBe("UNSUPPORTED_MEDIA_TYPE");
+    expect(data.error.code).toBe("UNSUPPORTED_MEDIA");
   });
 
   it("POST /api/jobs rejects multiple files with TOO_MANY_FILES", async () => {

@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/",
-    "test": "echo 'Frontend tests ready for Phase 7'"
+    "test": "bun test"
   },
   "dependencies": {
     "@kaol/shared-types": "workspace:*",

@@ -1,7 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
-import type { JobStatus } from "@kaol/shared-types";
+import type { JobCreateResponse, JobStatus } from "@kaol/shared-types";
 import { UploadForm } from "./features/upload/UploadForm";
-import type { CreateJobResponse } from "./lib/api/jobs";
 import { CheckCircle2, Copy, Check, RotateCcw } from "lucide-react";
 
 interface HealthServices {
@@ -15,7 +14,7 @@ interface HealthResponse {
 }
 
 interface ActiveJobState {
-  job: CreateJobResponse;
+  job: JobCreateResponse;
   fileName: string;
   fileSize: number;
 }
@@ -56,7 +55,7 @@ export function App() {
     fetchHealth();
   }, [fetchHealth]);
 
-  const handleJobCreated = (job: CreateJobResponse, file: File) => {
+  const handleJobCreated = (job: JobCreateResponse, file: File) => {
     setActiveJob({
       job,
       fileName: file.name,

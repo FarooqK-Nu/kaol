@@ -1,8 +1,10 @@
 import React, { useRef, useState, useCallback } from "react";
-import { UploadCloud, FileAudio, FileVideo, AlertCircle } from "lucide-react";
+import { UploadCloud, FileVideo, AlertCircle } from "lucide-react";
+import { SUPPORTED_VIDEO_EXTENSIONS, type SupportedVideoExtension } from "@kaol/shared-types";
 
-export const ALLOWED_EXTENSIONS = [".mp4", ".wav", ".mp3", ".m4a", ".mov"];
+export const ALLOWED_EXTENSIONS = SUPPORTED_VIDEO_EXTENSIONS;
 export const MAX_UPLOAD_SIZE_MB = Number(import.meta.env.VITE_MAX_UPLOAD_SIZE_MB) || 200;
+const ACCEPT_VIDEO_ATTR = `video/*,${SUPPORTED_VIDEO_EXTENSIONS.join(",")}`;
 
 interface MediaDropzoneProps {
   onFileSelected: (file: File) => void;
@@ -16,9 +18,9 @@ export function MediaDropzone({ onFileSelected, disabled = false }: MediaDropzon
 
   const validateFile = useCallback((file: File): boolean => {
     const ext = "." + file.name.split(".").pop()?.toLowerCase();
-    if (!ALLOWED_EXTENSIONS.includes(ext)) {
+    if (!ALLOWED_EXTENSIONS.includes(ext as SupportedVideoExtension)) {
       setValidationError(
-        `Unsupported file type "${ext}". Please select an MP4, WAV, MP3, M4A, or MOV file.`
+        `Unsupported file type "${ext}". Please select an MP4, MOV, MKV, or WebM video.`
       );
       return false;
     }
@@ -110,7 +112,7 @@ export function MediaDropzone({ onFileSelected, disabled = false }: MediaDropzon
         <input
           ref={fileInputRef}
           type="file"
-          accept=".mp4,.wav,.mp3,.m4a,.mov,video/mp4,audio/wav,audio/mpeg,audio/mp4,audio/x-m4a,video/quicktime"
+          accept={ACCEPT_VIDEO_ATTR}
           onChange={(e) => handleFiles(e.target.files)}
           disabled={disabled}
           className="hidden"
@@ -130,17 +132,13 @@ export function MediaDropzone({ onFileSelected, disabled = false }: MediaDropzon
             Click to upload or drag &amp; drop
           </p>
           <p className="text-xs text-slate-500">
-            Arabic audio or video file (MP4, WAV, MP3, M4A, MOV)
+            MP4, MOV, MKV or WebM video
           </p>
         </div>
 
         <div className="mt-4 flex items-center gap-2 text-xs text-slate-400">
           <span className="flex items-center gap-1">
-            <FileVideo className="h-3.5 w-3.5" /> MP4, MOV
-          </span>
-          <span>•</span>
-          <span className="flex items-center gap-1">
-            <FileAudio className="h-3.5 w-3.5" /> WAV, MP3, M4A
+            <FileVideo className="h-3.5 w-3.5" /> MP4, MOV, MKV, WebM
           </span>
           <span>•</span>
           <span>Max {MAX_UPLOAD_SIZE_MB}MB</span>

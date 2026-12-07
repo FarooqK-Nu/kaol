@@ -2,10 +2,45 @@ import path from "node:path";
 import { Readable, PassThrough } from "node:stream";
 import type { Request } from "express";
 import busboy from "busboy";
+import {
+  SUPPORTED_VIDEO_EXTENSIONS,
+  SURAH_COUNT,
+  type SupportedVideoExtension,
+} from "@kaol/shared-types";
 import { env } from "../config/env";
 
-export const ALLOWED_EXTENSIONS = [".mp4", ".wav", ".mp3", ".m4a", ".mov"] as const;
-export type AllowedExtension = (typeof ALLOWED_EXTENSIONS)[number];
+export const ALLOWED_EXTENSIONS = SUPPORTED_VIDEO_EXTENSIONS;
+export type AllowedExtension = SupportedVideoExtension;
+
+export interface UploadFields {
+  surahHint: number | null;
+}
+
+/**
+ * Parses and validates an optional multipart `surahHint` field.
+ * Empty string means no hint (`null`); otherwise must be an integer in 1..114.
+ */
+export function parseSurahHint(raw: string): number | null {
+  if (raw === "") {
+    return null;
+  }
+  if (!/^\d+$/.test(raw)) {
+    throw new UploadError(
+      400,
+      "VALIDATION_ERROR",
+      `surahHint must be an integer between 1 and ${SURAH_COUNT}.`
+    );
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > SURAH_COUNT) {
+    throw new UploadError(
+      400,
+      "VALIDATION_ERROR",
+      `surahHint must be an integer between 1 and ${SURAH_COUNT}.`
+    );
+  }
+  return value;
+}
 
 export class UploadError extends Error {
   constructor(
@@ -22,7 +57,7 @@ export interface ParsedUploadStream {
   originalFilename: string;
   extension: AllowedExtension;
   stream: Readable;
-  done: Promise<void>;
+  done: Promise<UploadFields>;
 }
 
 /**
@@ -47,10 +82,12 @@ export function parseMultipartUpload(req: Request): Promise<ParsedUploadStream> 
     let hasResolved = false;
     let isAborted = false;
     let passThroughStream: PassThrough | null = null;
+    let surahHint: number | null = null;
+    let hasSurahHint = false;
 
-    let doneResolve!: () => void;
+    let doneResolve!: (fields: UploadFields) => void;
     let doneReject!: (err: UploadError) => void;
-    const donePromise = new Promise<void>((res, rej) => {
+    const donePromise = new Promise<UploadFields>((res, rej) => {
       doneResolve = res;
       doneReject = rej;
     });
@@ -134,6 +171,38 @@ export function parseMultipartUpload(req: Request): Promise<ParsedUploadStream> 
       );
     });
 
+    bb.on("field", (fieldname, value) => {
+      if (fieldname !== "surahHint" || isAborted) {
+        return;
+      }
+      if (hasSurahHint) {
+        fail(
+          new UploadError(
+            400,
+            "VALIDATION_ERROR",
+            `surahHint must be an integer between 1 and ${SURAH_COUNT}.`
+          )
+        );
+        return;
+      }
+      hasSurahHint = true;
+      try {
+        surahHint = parseSurahHint(value);
+      } catch (err: unknown) {
+        if (err instanceof UploadError) {
+          fail(err);
+        } else {
+          fail(
+            new UploadError(
+              400,
+              "VALIDATION_ERROR",
+              `surahHint must be an integer between 1 and ${SURAH_COUNT}.`
+            )
+          );
+        }
+      }
+    });
+
     bb.on("file", (fieldname, fileStream, info) => {
       // Absorb internal stream errors if fileStream is aborted or destroyed by Busboy
       fileStream.on("error", () => {});
@@ -184,7 +253,7 @@ export function parseMultipartUpload(req: Request): Promise<ParsedUploadStream> 
         return fail(
           new UploadError(
             400,
-            "UNSUPPORTED_MEDIA_TYPE",
+            "UNSUPPORTED_MEDIA",
             `Unsupported file extension "${ext}". Allowed extensions: ${ALLOWED_EXTENSIONS.join(", ")}.`
           )
         );
@@ -244,7 +313,7 @@ export function parseMultipartUpload(req: Request): Promise<ParsedUploadStream> 
           )
         );
       } else if (!isAborted) {
-        doneResolve();
+        doneResolve({ surahHint });
       }
     });
 
