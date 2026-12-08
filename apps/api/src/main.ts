@@ -5,6 +5,7 @@ import { getHealth } from "./modules/health/health.controller";
 import { jobsRouter } from "./modules/jobs/jobs.router";
 import { closeDbConnection } from "./database/client/db";
 import { closeRedisConnection } from "./database/client/redis";
+import { closeQueues, getAnalysisQueue } from "./queue/queues";
 
 export const app: Express = express();
 
@@ -23,6 +24,30 @@ app.get("/api/ping", (_req, res) => {
 
 // Jobs routes
 app.use("/api/jobs", jobsRouter);
+
+// Queue Status (for dev only)
+app.get("/debug/queue", async (_, res) => {
+  const queue = getAnalysisQueue();
+
+  const counts = await queue.getJobCounts(
+    "wait",
+    "active",
+    "completed",
+    "failed",
+    "delayed"
+  );
+
+  return res.status(200).json({
+    queue: "analysis",
+    counts,
+    total:
+      counts.wait +
+      counts.active +
+      counts.completed +
+      counts.failed +
+      counts.delayed,
+  });
+});
 
 // Global error handler for public error compliance
 app.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -48,6 +73,7 @@ export async function stopServer(): Promise<void> {
       server?.close((err) => (err ? reject(err) : resolve()));
     });
   }
+  await closeQueues();
   await closeDbConnection();
   await closeRedisConnection();
 }

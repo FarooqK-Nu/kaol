@@ -70,7 +70,7 @@ Export:        queued → rendering_overlays → encoding → completed   (any �
 | 4 | Local storage & job workspaces | ✅ merged, reused as is |
 | 5 | Media upload & job creation | ✅ merged, ported in Phase 8 |
 | 6 | Contract port: Quran editor contracts | ✅ done (`farooq/quran-contracts`) |
-| 7 | Local Quran data setup | ⏳ |
+| 7 | Local Quran data setup | ✅ done , inside data/quran |
 | 8 | Job model port: upload with Surah hint, DB schema | ✅ done (`farooq/job-model-port`) |
 | 9 | Queue infrastructure & analysis worker shell | ⏳ |
 | 10 | Analysis progress polling UI | ⏳ |
@@ -252,8 +252,8 @@ BullMQ `analysis` queue + consumer that walks the states with a **mock** ML clie
 **Testing**: integration test with Redis: create → consumer → `ready_for_review`; duplicate-delivery test.
 
 **Acceptance**
-- [ ] `POST /api/jobs` returns immediately. The worker progresses the job asynchronously.
-- [ ] No inconsistent state on duplicate delivery.
+- [x] `POST /api/jobs` returns immediately. The worker progresses the job asynchronously.
+- [x] No inconsistent state on duplicate delivery.
 
 **Depends on:** 8.
 

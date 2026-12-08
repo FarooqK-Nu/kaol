@@ -6,6 +6,18 @@ import { isValidJobTransition, InvalidJobTransitionError } from "./jobs.transiti
 import type { JobSelectModel } from "../../database/schema/jobs";
 import type { UploadFields } from "../../middleware/upload.middleware";
 import { LocalStorageService, type StorageService } from "../../storage";
+import { bullAnalysisProducer, type AnalysisQueueProducer } from "../../queue/producers/analysis.producer";
+
+export class QueueUnavailableError extends Error {
+  public readonly statusCode = 503;
+  public readonly code = "QUEUE_UNAVAILABLE";
+  public readonly retryable = true;
+
+  constructor(message = "The job queue is unavailable. Please try again later.") {
+    super(message);
+    this.name = "QueueUnavailableError";
+  }
+}
 
 export interface CreateJobInput {
   id?: string;
@@ -31,7 +43,8 @@ export interface TransitionOptions {
 export class JobsService {
   constructor(
     private readonly repo: JobRepository = jobRepository,
-    private readonly storage: StorageService = new LocalStorageService()
+    private readonly storage: StorageService = new LocalStorageService(),
+    private readonly producer: AnalysisQueueProducer = bullAnalysisProducer
   ) {}
 
   generateJobId(): string {
@@ -71,8 +84,9 @@ export class JobsService {
 
     const sourceMediaReference = this.storage.getStorageReference(id, filename);
 
+    let job: JobSelectModel;
     try {
-      return await this.repo.createJob({
+      job = await this.repo.createJob({
         id,
         status: "queued",
         surahHint: resolvedSurahHint,
@@ -85,6 +99,18 @@ export class JobsService {
       await this.storage.cleanupJob(id).catch(() => {});
       throw err;
     }
+
+    try {
+      await this.producer.enqueueAnalysis(job.id);
+    } catch {
+      await this.transitionJobStatus(job.id, "failed", {
+        errorCode: "QUEUE_UNAVAILABLE",
+        errorMessage: "The job queue is unavailable. Please try again later.",
+      }).catch(() => {});
+      throw new QueueUnavailableError();
+    }
+
+    return job;
   }
 
   async getJobById(id: string): Promise<JobSelectModel | null> {
@@ -123,9 +149,13 @@ export class JobsService {
       updates.errorMessage = null;
     }
 
-    const updatedJob = await this.repo.updateJob(id, updates);
+    const updatedJob = await this.repo.updateJobIfStatus(id, currentJob.status, updates);
     if (!updatedJob) {
-      throw new Error(`Failed to update job: ${id}`);
+      const latestJob = await this.repo.getJobById(id);
+      if (!latestJob) {
+        throw new Error(`Job not found: ${id}`);
+      }
+      throw new InvalidJobTransitionError(latestJob.status, targetStatus);
     }
 
     return updatedJob;

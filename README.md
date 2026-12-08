@@ -58,6 +58,7 @@ This downloads or locates the QUL assets listed in `scripts/quran-data/manifest.
 
 ### 5. Run Development Servers
 - **Backend API**: `bun run dev:api` (http://localhost:3000)
+- **Analysis Worker**: `bun run dev:worker` (separate BullMQ worker process)
 - **Frontend Web**: `bun run dev:web` (http://localhost:5173)
 - **ML Service**: `bun run dev:ml` (http://localhost:8000)
 

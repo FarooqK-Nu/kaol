@@ -1,4 +1,5 @@
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and } from "drizzle-orm";
+import type { JobStatus } from "@kaol/shared-types";
 import { db } from "../../database/client/db";
 import { jobs, type JobSelectModel, type JobInsertModel } from "../../database/schema/jobs";
 
@@ -18,6 +19,19 @@ export class JobRepository {
       .update(jobs)
       .set(updates)
       .where(eq(jobs.id, id))
+      .returning();
+    return updated || null;
+  }
+
+  async updateJobIfStatus(
+    id: string,
+    expectedStatus: JobStatus,
+    updates: Partial<JobInsertModel>
+  ): Promise<JobSelectModel | null> {
+    const [updated] = await db
+      .update(jobs)
+      .set(updates)
+      .where(and(eq(jobs.id, id), eq(jobs.status, expectedStatus)))
       .returning();
     return updated || null;
   }

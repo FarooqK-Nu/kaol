@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "dev:api": "bun --filter @kaol/api dev",
+    "dev:worker": "bun --filter @kaol/api worker",
     "dev:web": "bun --filter @kaol/web dev",
     "dev:ml": "cd services/ml-service && .venv/Scripts/python -m uvicorn app.main:app --reload --port 8000",
     "build": "bun run --filter \"*\" build",

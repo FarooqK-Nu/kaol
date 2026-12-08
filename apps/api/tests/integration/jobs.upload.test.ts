@@ -3,6 +3,7 @@ import { app } from "../../src/main";
 import { jobsService } from "../../src/modules/jobs/jobs.service";
 import { jobRepository } from "../../src/modules/jobs/jobs.repository";
 import { LocalStorageService } from "../../src/storage";
+import { closeQueues, getAnalysisQueue } from "../../src/queue/queues";
 import type { Server } from "node:http";
 import { Readable } from "node:stream";
 
@@ -29,6 +30,8 @@ describe("Jobs Upload & Creation Integration", () => {
       await storage.cleanupJob(jobId).catch(() => {});
       await jobRepository.deleteJob(jobId).catch(() => {});
     }
+    await getAnalysisQueue().obliterate({ force: true }).catch(() => {});
+    await closeQueues();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 

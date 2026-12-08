@@ -19,6 +19,7 @@ export type ErrorCode =
   | "ENCODE_FAILED"
   | "EXPORT_NOT_READY"
   | "EXPORT_IN_PROGRESS"
+  | "QUEUE_UNAVAILABLE"
   | "INTERNAL_ERROR";
 
 /** Public, sanitised error returned over client APIs: no stack traces or internals. */

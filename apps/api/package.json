@@ -4,7 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "bun --watch src/main.ts",
-    "build": "bun build src/main.ts --outdir dist --target node",
+    "worker": "bun --watch src/worker.ts",
+    "worker:start": "bun src/worker.ts",
+    "build": "bun build src/main.ts src/worker.ts --outdir dist --target node",
     "start": "bun dist/main.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/",
@@ -15,6 +17,7 @@
   },
   "dependencies": {
     "@kaol/shared-types": "workspace:*",
+    "bullmq": "^6.7.13",
     "busboy": "^1.6.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

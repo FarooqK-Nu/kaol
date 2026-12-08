@@ -13,6 +13,13 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default("*"),
   STORAGE_LOCAL_ROOT: z.string().default("data/jobs"),
   MAX_UPLOAD_SIZE_MB: z.coerce.number().default(200),
+  QUEUE_PREFIX: z.string().default(process.env.NODE_ENV === "test" ? "kaol-test" : "kaol"),
+  QUEUE_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
+  ANALYSIS_CONCURRENCY: z.coerce.number().int().positive().default(1),
+  EXPORT_CONCURRENCY: z.coerce.number().int().positive().default(1),
+  ANALYSIS_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
+  ANALYSIS_BACKOFF_MS: z.coerce.number().int().nonnegative().default(2000),
+  ML_POLL_INTERVAL_MS: z.coerce.number().int().nonnegative().default(1000),
 });
 
 const parsed = envSchema.safeParse(process.env);

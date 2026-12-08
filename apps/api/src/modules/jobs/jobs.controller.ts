@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import type { JobCreateResponse } from "@kaol/shared-types";
-import { jobsService } from "./jobs.service";
+import { jobsService, QueueUnavailableError } from "./jobs.service";
 import { parseMultipartUpload, UploadError } from "../../middleware/upload.middleware";
 
 export async function createJobHandler(
@@ -26,6 +26,16 @@ export async function createJobHandler(
     res.status(201).json(responseBody);
   } catch (err: unknown) {
     if (err instanceof UploadError) {
+      res.status(err.statusCode).json({
+        error: {
+          code: err.code,
+          message: err.message,
+        },
+      });
+      return;
+    }
+
+    if (err instanceof QueueUnavailableError) {
       res.status(err.statusCode).json({
         error: {
           code: err.code,
