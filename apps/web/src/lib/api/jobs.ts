@@ -1,15 +1,12 @@
-import type { JobCreateResponse, PublicError } from "@kaol/shared-types";
+import type { JobCreateResponse, JobResponse, PublicError } from "@kaol/shared-types";
+import { ApiError, getJson } from "./http";
+
+export { ApiError };
 
 export type ProgressCallback = (percent: number, loadedBytes: number, totalBytes: number) => void;
 
-export class ApiError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string
-  ) {
-    super(message);
-    this.name = "ApiError";
-  }
+export function getJob(jobId: string, signal?: AbortSignal): Promise<JobResponse> {
+  return getJson<JobResponse>(`/api/jobs/${encodeURIComponent(jobId)}`, { signal });
 }
 
 /**

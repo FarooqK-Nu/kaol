@@ -259,7 +259,7 @@ BullMQ `analysis` queue + consumer that walks the states with a **mock** ML clie
 
 ---
 
-### Phase 10 — Analysis Progress Polling UI
+### Phase 10 — Analysis Progress Polling UI ✅
 
 **Branch:** `farooq/analysis-progress-ui`
 
@@ -280,8 +280,8 @@ BullMQ `analysis` queue + consumer that walks the states with a **mock** ML clie
 **Testing**: polling-stop unit tests; mocked API integration (progress → ready, progress → failed).
 
 **Acceptance**
-- [ ] The stepper reflects backend stages exactly, with no percentages.
-- [ ] Polling stops on terminal or review state.
+- [x] The stepper reflects backend stages exactly, with no percentages.
+- [x] Polling stops on terminal or review state.
 
 **Depends on:** 9.
 
