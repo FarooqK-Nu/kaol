@@ -49,6 +49,63 @@ class InvalidFilenameError(WorkspaceError):
     pass
 
 
+class InvalidRefError(WorkspaceError):
+    """Raised when a data-root-relative reference is malformed or escapes data/."""
+    pass
+
+
+_DRIVE_PREFIX_RE = re.compile(r"^[a-zA-Z]:")
+_REF_JOB_ID_RE = re.compile(r"^job_[a-zA-Z0-9_-]+$")
+
+
+def resolve_data_ref(ref: str, data_root: Optional[Path] = None) -> Path:
+    """
+    Resolves a POSIX relative reference against the shared data/ root.
+    Rejects absolute paths, drive letters, backslashes, '..' segments, NUL bytes,
+    and any path that escapes data_root (including via symlinks).
+    """
+    if not ref or not isinstance(ref, str):
+        raise InvalidRefError("Reference must be a non-empty string.")
+
+    if "\0" in ref or "\\" in ref or ref.startswith("/") or _DRIVE_PREFIX_RE.match(ref):
+        raise InvalidRefError("Reference contains illegal path syntax.")
+
+    parts = ref.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise InvalidRefError("Reference contains empty or traversal segments.")
+
+    root = (data_root if data_root is not None else settings.resolve_data_root()).resolve()
+    candidate = root.joinpath(*parts)
+
+    # Reject symlinks anywhere along the path that could escape data_root
+    current = root
+    for part in parts:
+        current = current / part
+        if current.is_symlink() and not current.resolve().is_relative_to(root):
+            raise InvalidRefError("Reference symlink escapes data root.")
+
+    resolved = candidate.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        raise InvalidRefError("Reference escapes data root.")
+
+    return resolved
+
+
+def resolve_job_source_ref(job_id: str, ref: str, data_root: Optional[Path] = None) -> Path:
+    """
+    Resolves a job's source media reference and verifies it lives under jobs/{jobId}/.
+    """
+    if not job_id or not isinstance(job_id, str) or not _REF_JOB_ID_RE.match(job_id):
+        raise InvalidRefError("Invalid jobId for source reference.")
+
+    resolved = resolve_data_ref(ref, data_root=data_root)
+    parts = ref.split("/")
+    if len(parts) < 3 or parts[0] != "jobs" or parts[1] != job_id:
+        raise InvalidRefError("Source reference must be inside the job's own directory.")
+
+    return resolved
+
+
 class JobWorkspace:
     """
     Manages sandboxed per-job storage in data/jobs/{jobId}/ for media and ML processing.
