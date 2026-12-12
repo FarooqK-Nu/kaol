@@ -450,9 +450,9 @@ Persist the detection result into an editable timeline, expose `GET/PUT /timelin
 **Files / Modules**: `apps/api/src/modules/timeline/*`, `analysis.consumer.ts`, `jobs.service.ts` (redetect), storage (`detection.json`)
 
 **Tasks**
-1. On result: validate, save `detection.json`, replace the timeline (`revision += 1`), set warnings, → `ready_for_review`.
+1. On result: validate, save `detection.json`, replace the timeline (`revision += 1`; `style.outputTarget` defaults from the media orientation: portrait → `instagram`, otherwise `youtube`), set warnings, → `ready_for_review`.
 2. `GET /timeline`.
-3. `PUT /timeline`: every rule in Data_contract §11 (revision, identity immutability, deletion by omission, bounds, ≥200 ms, no overlap, English text, and `style.brandLogo` validation), applied in one transaction with optimistic concurrency.
+3. `PUT /timeline`: every rule in Data_contract §11 (revision, identity immutability, deletion by omission, bounds, ≥200 ms, no overlap, English text, `style.brandLogo` and `style.backgroundImage` validation), applied in one transaction with optimistic concurrency.
 4. `POST /redetect`: allowed states, set the hint, → `queued`, enqueue.
 
 **Testing**: one unit test per validation rule; 409 conflict; identity-tampering ignored or rejected; redetect replaces segments and bumps the revision; zero-segment result → warning.
@@ -481,15 +481,15 @@ Framework-free `renderAyahOverlay(root, payload)` built on an ordered `OverlayLa
 **Files / Modules**: `packages/ayah-overlay/**`, `packages/shared-types/src/timeline.ts`, `services/ml-service/app/schemas/timeline.py`, root `package.json` workspace build
 
 **Tasks**
-1. Add `BrandLogoSettings` / `BrandLogoPosition` (default `{ enabled: false, logoRef: null, position: "bottom-right" }`) to `VisualStyleSettings` in TS and Pydantic.
-2. Implement ordered `OverlayLayer` registry: `darkOverlayLayer`, `vignetteLayer`, `textBlockLayer` (Arabic glyph-run spans per page font, English uppercase/small-caps), and `brandLogoLayer` (4-corner positioning + `img.decode()` readiness).
+1. Add `BrandLogoSettings` / `BrandLogoPosition` (default `{ enabled: false, logoRef: null, position: "top-right" }`) and `BackgroundImageSettings` (default `{ enabled: false, imageRef: null }`, Data_contract §10) to `VisualStyleSettings` in TS and Pydantic, with fixtures. Also add `OutputFormat`, `OutputTarget`, `OUTPUT_FRAMES` (instagram 1080×1920, youtube 1920×1080) and `VisualStyleSettings.outputTarget`, plus `TextPosition` / `VisualStyleSettings.textPosition` (`"middle" | "bottom"`, default `"middle"`), and change the export contracts to multi-artifact (`ExportJobResponse.formats/artifacts`, `ExportArtifact.format`, `RenderExportRequest.outputs`; Data_contract §10, §12, §13). The background image is **not** an `OverlayLayer` (it is a video-level stage, Export §6), so the package only carries the contract here.
+2. Implement ordered `OverlayLayer` registry: `darkOverlayLayer`, `vignetteLayer`, `textBlockLayer` (Arabic glyph-run spans per page font, English uppercase/small-caps; placed in the middle or at the bottom per `style.textPosition`, with per-aspect bottom safe margins and clearance for a bottom-corner logo), and `brandLogoLayer` (4-corner positioning + `img.decode()` readiness).
 3. Container-unit sizing (`cqmin` / `cqw`) including brand logo padding and max size, so the layout is resolution-independent.
 4. Deterministic auto-fit for long ayahs.
 5. `FontFace` registration from `fontBaseUrl`. Await readiness. `FONT_MISSING` on failure.
 6. Bundle and select the English OFL font (with its licence).
 7. Build `dist/render.html` exposing `window.kaolOverlay.render(payload)`.
 
-**Testing**: Playwright screenshot snapshots: short ayah, 2:282, a page-crossing ayah, basmala, all style combos, brand logo in all 4 corners, portrait and landscape.
+**Testing**: Playwright screenshot snapshots at both output frames (1080×1920 and 1920×1080) and both text positions: short ayah, 2:282 at the bottom (grows upward, stays inside the frame), bottom text with a bottom-corner logo (no overlap), 2:282, a page-crossing ayah, basmala, all style combos, brand logo in all 4 corners.
 
 **Acceptance**
 - [ ] The same payload gives identical layout at 360 px and 1080 px (scaled).
@@ -509,11 +509,11 @@ Framework-free `renderAyahOverlay(root, payload)` built on an ordered `OverlayLa
 - `Data_contract.md`: §10, §14, §15
 
 **Objective**
-`GET /api/jobs/:id/media` (HTTP Range), static QPC v2 fonts (whitelisted, immutable cache), `GET /api/quran/surahs`, and `POST`/`GET /api/assets/brand-logo` (stored in `data/assets/logos/`). Wire `SurahSelect` to the real endpoint.
+`GET /api/jobs/:id/media` (HTTP Range), static QPC v2 fonts (whitelisted, immutable cache), `GET /api/quran/surahs`, `POST`/`GET /api/assets/brand-logo` (stored in `data/assets/logos/`), and `POST`/`GET /api/assets/background-image` (JPEG/PNG/WebP by magic bytes, ≤ `MAX_BACKGROUND_IMAGE_MB`, stored in `data/assets/backgrounds/`). Wire `SurahSelect` to the real endpoint.
 
 **Files / Modules**: `apps/api/src/modules/{media,quran,assets}/*`, `main.ts`, `apps/web/src/lib/api/{quran,assets}.ts`
 
-**Testing**: Range requests (206, bounds, invalid range); font whitelist rejects traversal and unknown names; logo upload/serve validation (MIME, size, traversal); correct MIME types; surahs count 114.
+**Testing**: Range requests (206, bounds, invalid range); font whitelist rejects traversal and unknown names; logo and background-image upload/serve validation (MIME, magic bytes, size, traversal; SVG rejected for backgrounds); correct MIME types; surahs count 114.
 
 **Acceptance**
 - [ ] A `<video>` can seek the source. Fonts load in the browser with long caching.
@@ -532,21 +532,24 @@ Framework-free `renderAyahOverlay(root, payload)` built on an ordered `OverlayLa
 - `Data_contract.md`: §10, §11 (Timeline shape only)
 
 **Objective**
-Editor page with the video, the overlay mounted via `ayah-overlay` over the exact content rect, active-segment sync, on-demand fonts, and the style panel (dark toggle + slider, vignette, blur, and brand logo upload/toggle/4-corner position).
+Editor page with a preview canvas in the chosen output frame (9:16 / 16:9, video centre-cropped with `object-fit: cover`), the overlay mounted via `ayah-overlay` over that canvas, active-segment sync, on-demand fonts, and the style panel (output format Instagram / YouTube / Both, text position Middle / Bottom, dark toggle + slider, vignette, blur, brand logo upload/toggle/4-corner position, and optional background image upload/toggle/remove).
 
 **Files / Modules**: `apps/web/src/features/editor/{EditorPage.tsx,preview/*,style/*}`, `lib/api/timeline.ts`
 
 **Tasks**
-1. `useVideoContentRect`, `useVideoTime` (rVFC → timeupdate fallback), binary-search active segment.
+1. `usePreviewCanvasRect` (output-frame aspect box), `useVideoTime` (rVFC → timeupdate fallback), binary-search active segment. With `outputTarget: "both"`, a `9:16 | 16:9` preview switch (UI state only).
 2. `<AyahOverlay>` thin wrapper (passes `brandLogoUrl` when enabled). **No layout or style logic in React.**
 3. `useQpcFonts`: register the pages in the timeline, prioritizing current and next.
-4. Style panel bound to the local draft style (incl. brand logo upload, toggle, and corner selector). CSS blur on the video.
+4. Style panel bound to the local draft style (incl. brand logo upload, toggle, and corner selector). CSS blur on the base element.
+5. `<PreviewBackground>`: when `style.backgroundImage.enabled`, an `<img>` with `object-fit: cover` over the video content rect, under the overlay. The `<video>` keeps playing for audio and time sync; blur moves to the image (Frontend §7).
 
 **Testing**: unit tests for the content-rect math and active-segment lookup; component test for the style panel; visual check in Chromium.
 
 **Acceptance**
-- [ ] The overlay changes exactly at segment boundaries and stays aligned when resizing or letterboxed.
+- [ ] The overlay changes exactly at segment boundaries and stays aligned when resizing.
+- [ ] Switching Instagram / YouTube re-frames the preview immediately and is saved with the timeline.
 - [ ] Style changes apply live.
+- [ ] With a background image, the video picture is hidden but audio and sync keep working; the crop matches on portrait and landscape.
 
 **Depends on:** 16, 17, 18.
 
@@ -587,11 +590,11 @@ Timeline track (zoom, playhead, seek), draggable segment edges with clamping and
 - `Quran_data.md`: §8 (Export renderer subsection)
 
 **Objective**
-`OverlayRenderer` in the ML service: lazily launched Chromium loads `ayah-overlay/dist/render.html` at the frame size, resolves `style.brandLogo.logoRef` (if enabled) to a workspace-safe `file://` URL, and writes `background.png` + one `seg_XXXX.png` per segment.
+`OverlayRenderer` in the ML service: lazily launched Chromium loads `ayah-overlay/dist/render.html` at the frame size, resolves `style.brandLogo.logoRef` (if enabled) to a workspace-safe `file://` URL, and writes `background.png` + one `seg_XXXX.png` per segment, **once per output format** (`overlays/{format}/`, frame = `OUTPUT_FRAMES[format]`).
 
 **Files / Modules**: `services/ml-service/app/rendering/overlay_renderer.py`, `requirements.txt` (playwright), `scripts/check-env.ps1` (Chromium check), health (overlay bundle present)
 
-**Testing**: render a 3-segment fixture; assert PNG dimensions = frame and alpha present; compare against the Phase 17 snapshots.
+**Testing**: render a 3-segment fixture for `"both"`; assert two PNG sets at 1080×1920 and 1920×1080 with alpha; compare against the Phase 17 snapshots.
 
 **Acceptance**
 - [ ] The PNGs are pixel-identical to the package snapshots for the same payload.
@@ -612,14 +615,19 @@ Timeline track (zoom, playhead, seek), draggable segment edges with clamping and
 - `Data_contract.md`: §12
 
 **Objective**
-The full export flow: API snapshot + `export` queue → ML `/v1/exports` (render → `ExportContext` + extensible `VideoFilterStage` pipeline [`BlurFilterStage`, `OverlayCompositeStage`] → ffconcat → libx264, audio copy/AAC fallback) → artifact → download. Plus the export panel in the editor.
+The full export flow: API snapshot + `export` queue → ML `/v1/exports` (render → `ExportContext` + extensible `VideoFilterStage` pipeline [`CanvasFitStage` | `BackgroundImageStage`, `BlurFilterStage`, `OverlayCompositeStage`] → ffconcat → libx264, audio copy/AAC fallback), run once per output format → one artifact per format → per-format download. Plus the export panel in the editor.
+
+**Output format** (Data_contract §10, §12): `CanvasFitStage` cover-crops the source to `OUTPUT_FRAMES[format]`. `"both"` = one export, two encodes, two artifacts (`output-instagram.mp4`, `output-youtube.mp4`); failure of either fails the export and removes partial outputs. Migrate the `exports` table (`output_reference` → `outputs`, `artifact` → `artifacts`, add `output_target`; Backend §14). `GET …/download/:format`. The export panel shows only the download button(s) for the produced format(s).
 
 **Files / Modules**: `app/compositing/{context.py,ffconcat.py,filter_graph.py,encoder.py,stages/*}`, `app/api/exports.py`, `pipeline/export_pipeline.py`; `apps/api/src/modules/exports/*`, `queue/consumers/export.consumer.ts`; `apps/web/src/features/export/*`
 
-**Testing**: pure unit tests for the ffconcat builder, `FilterGraphBuilder`, and `VideoFilterStage` registration/chaining (blur on/off, custom mock stage extensibility, gaps); a 5 s fixture export (dimensions, fps, duration, audio stream present, frame vs PNG within tolerance); API preconditions (stale revision 409, in-progress 409, empty timeline 422); download headers.
+**Background image** (Export §6, stage 0): `prepare_background_image()` with Pillow (EXIF orientation, RGB, pixel limit) → `background_source.png`; `BackgroundImageStage` adds a looped image input cut to the source duration, scales/centre-crops it to the source frame, and drops the source video stream from the graph (audio still mapped from the source). The source video file is never modified or deleted. Add `Pillow` to `requirements.txt`.
+
+**Testing**: pure unit tests for the ffconcat builder, `FilterGraphBuilder`, and `VideoFilterStage` registration/chaining (blur on/off, background image on/off, image + blur, custom mock stage extensibility, gaps); background preparation (EXIF-rotated JPEG, portrait image on landscape video, oversized image → `INVALID_BACKGROUND_IMAGE`, missing file → `BACKGROUND_IMAGE_NOT_FOUND`); a background-image export keeps source dimensions, fps, duration and audio; cover-crop for portrait/landscape/rotated sources into both frames; a 5 s fixture export for each target (instagram → one 1080×1920 file, youtube → one 1920×1080 file, both → two files; fps, duration, audio stream present, frame vs PNG within tolerance); download of a format not in the export → 404; UI shows exactly one button for a single target and two for "both"; API preconditions (stale revision 409, in-progress 409, empty timeline 422); download headers.
 
 **Acceptance**
-- [ ] The MP4 keeps the source resolution, fps and audio. The overlay matches the preview.
+- [ ] Each MP4 is exactly its platform frame (1080×1920 or 1920×1080), keeps the source fps and audio, and matches the preview for that format.
+- [ ] Instagram or YouTube → one download; Both → two separate downloads.
 - [ ] Exports snapshot the timeline. Later edits don't affect running exports.
 
 **Depends on:** 20, 21.
@@ -677,7 +685,7 @@ Labelled clip set + runner + metrics (ayah-instance P/R, boundary error, wrong-s
 - `Export.md`: §9 (parity check)
 
 **Objective**
-Real recitation videos (portrait and landscape; with repeats and going back; with and without a hint) → detect → edit → export → visual review of the MP4 on a phone.
+Real recitation videos (portrait and landscape; with repeats and going back; with and without a hint; with and without a background image; each output target: Instagram, YouTube, Both) → detect → edit → export → visual review of the MP4 on a phone.
 
 **Tasks**
 1. Automated E2E: upload a short clip → `ready_for_review` → PUT an edit → export → download → ffprobe asserts.
@@ -729,9 +737,9 @@ The MVP is complete when the user can:
 1. upload a recitation video, optionally choosing a Surah
 2. watch truthful stage progress through `ready_for_review`
 3. get ayahs detected across all 6,236 ayahs, including repeats, partial repeats and going back, with the Basmala shown and the Isti'adha hidden
-4. preview QPC v2 Arabic + Saheeh International over the video, in sync, with the dark overlay (slider), vignette, blur toggles, and optional brand logo in a chosen corner
+4. preview QPC v2 Arabic + Saheeh International over the video, in sync, placed in the middle or at the bottom, with the dark overlay (slider), vignette, blur toggles, optional brand logo in a chosen corner, and an optional background photo replacing the video picture (audio kept)
 5. nudge or drag timings, edit English, delete false positives, re-detect with a Surah hint, and have edits saved safely
-6. export an MP4 at the original resolution, fps and audio, matching the preview, and download it
+6. choose Instagram (9:16), YouTube (16:9) or Both, export MP4(s) at that platform frame with the original fps and audio, matching the preview, and download each produced version separately
 7. do all of this locally, with no external Quran API or LLM at runtime
 
 ---
@@ -739,8 +747,9 @@ The MVP is complete when the user can:
 ## 8. Deferred / Post-MVP
 
 - fade in/out transitions between ayahs
+- "fit with blurred fill" (instead of centre crop) when the source shape differs from the output shape; a manual crop position; more platform presets (1:1, 4:5)
 - additional `VideoFilterStage` / `OverlayLayer` pipeline stages (e.g. `BorderFilterStage` for a frame/border around the video, color grading)
-- user-adjustable typography (sizes, position, fonts), vignette/blur strength
+- user-adjustable typography (sizes, free positioning beyond middle/bottom, fonts), vignette/blur strength
 - manual ayah reassignment in the timeline
 - word-by-word highlighting
 - additional translations or languages (another QUL translation keyed by `ayahKey`)
@@ -761,3 +770,6 @@ The MVP is complete when the user can:
 7. **QUL download access**: *Open (Phase 7).* If downloads need sign-in, place the files in `data/quran/raw/` by hand. The script verifies them by checksum.
 8. **Word timestamps from the Tarteel checkpoint**: *Open (Phase 14).* Verify the DTW alignment heads, otherwise fall back to proportional timing.
 9. **English display font**: *Open (Phase 17).* Pick a self-hosted OFL font that suits uppercase/small-caps tracking.
+10. **Background image**: *Resolved (2026-12-12).* An optional `style.backgroundImage` replaces the video picture at export with a `BackgroundImageStage` (looped still, cover-cropped to the source frame, source audio kept). The source video is kept, not replaced by "audio + image": it is still needed for preview playback, re-detect and later exports, and the user can switch back to the video background at any time. It is chosen in the editor style panel (live preview, changeable) rather than on the upload form, because it does not affect detection. Contract: Data_contract §10. Touches Phases 16, 17, 18, 19, 22, 25.
+11. **Output format (Instagram / YouTube / Both)**: *Resolved (2026-12-12).* `style.outputTarget` (saved with the timeline, defaulted from the source orientation) sets a fixed frame: Instagram 1080×1920, YouTube 1920×1080. The video or background image is centre-cropped to cover it, in the preview (`object-fit: cover`) and in the export (`CanvasFitStage`). "Both" is one export with two artifacts and two download buttons; a single target shows one button. This replaces the old "keep the source resolution" rule; fps and audio are still preserved. Contract: Data_contract §10, §12, §13. Touches Phases 16, 17, 19, 21, 22, 25.
+12. **Text position (Middle / Bottom)**: *Resolved (2026-12-12).* `style.textPosition`, default `"middle"`. Handled entirely inside `textBlockLayer` in `packages/ayah-overlay`, so the preview and export match without any FFmpeg change. `"bottom"` uses a fixed safe margin per frame shape (larger on 9:16 to clear Instagram's caption area) and moves up to clear a bottom-corner logo. Contract: Data_contract §10. Touches Phases 16 (validation), 17, 19.
