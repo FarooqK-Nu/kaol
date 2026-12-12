@@ -157,7 +157,7 @@ async function pollUntilSettled(
       return;
     }
 
-    const nextStage = mlStatus.stage as JobStatus;
+    const nextStage = mlStatus.stage;
     if (nextStage !== currentStatus) {
       currentStatus = await advanceStagesTo(
         deps.jobsService,

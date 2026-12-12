@@ -2,10 +2,10 @@ import type {
   AnalyzeRequest,
   JobError,
   JobStatus,
-  MlTaskStatus,
+  MlHealth,
   QuranDetectionResult,
 } from "@kaol/shared-types";
-import type { MlServiceClient } from "./ml-service.client";
+import type { AnalysisTaskStatus, MlServiceClient } from "./ml-service.client";
 
 export const MOCK_ANALYSIS_STAGES: readonly JobStatus[] = [
   "validating_media",
@@ -74,7 +74,7 @@ export class MockMlServiceClient implements MlServiceClient {
     });
   }
 
-  async getAnalysisStatus(jobId: string): Promise<MlTaskStatus> {
+  async getAnalysisStatus(jobId: string): Promise<AnalysisTaskStatus> {
     const state = this.jobs.get(jobId);
     if (!state) {
       return {
@@ -121,5 +121,13 @@ export class MockMlServiceClient implements MlServiceClient {
     }
 
     return { stage };
+  }
+
+  async health(): Promise<MlHealth> {
+    return {
+      status: "ok",
+      service: "ml-service",
+      components: { workspace: true },
+    };
   }
 }

@@ -20,6 +20,9 @@ const envSchema = z.object({
   ANALYSIS_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
   ANALYSIS_BACKOFF_MS: z.coerce.number().int().nonnegative().default(2000),
   ML_POLL_INTERVAL_MS: z.coerce.number().int().nonnegative().default(1000),
+  ML_SERVICE_URL: z.string().url().default("http://localhost:8000"),
+  ML_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  ML_CLIENT: z.enum(["http", "mock"]).default("http"),
 });
 
 const parsed = envSchema.safeParse(process.env);
