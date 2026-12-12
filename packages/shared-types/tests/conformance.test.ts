@@ -12,6 +12,7 @@ import {
   type JobError,
   type JobResponse,
   type MediaMetadata,
+  type MlHealth,
   type MlTaskStatus,
   type PublicError,
   type QuranDetectionResult,
@@ -34,7 +35,10 @@ import jobCreateResponseJson from "../fixtures/job-create-response.json";
 import jobErrorJson from "../fixtures/job-error.json";
 import jobResponseJson from "../fixtures/job-response.json";
 import mediaMetadataJson from "../fixtures/media-metadata.json";
+import mlHealthJson from "../fixtures/ml-health.json";
 import mlTaskStatusFailedJson from "../fixtures/ml-task-status-failed.json";
+import mlTaskStatusInProgressJson from "../fixtures/ml-task-status-in-progress.json";
+import mlTaskStatusReadyJson from "../fixtures/ml-task-status-ready.json";
 import publicErrorJson from "../fixtures/public-error.json";
 import detectionResultJson from "../fixtures/quran-detection-result.json";
 import redetectInputJson from "../fixtures/redetect-input.json";
@@ -126,12 +130,19 @@ describe("Fixtures conform to the TypeScript contracts", () => {
     const analyze: Widen<AnalyzeRequest> = analyzeRequestJson;
     const render: Widen<RenderExportRequest> = renderExportRequestJson;
     const taskStatus: Widen<MlTaskStatus> = mlTaskStatusFailedJson;
+    const taskStatusInProgress: Widen<MlTaskStatus> = mlTaskStatusInProgressJson;
+    const taskStatusReady: Widen<MlTaskStatus> = mlTaskStatusReadyJson;
+    const mlHealth: Widen<MlHealth> = mlHealthJson;
 
     expect(exportResponse.timelineRevision).toBe(exportInput.timelineRevision);
     expect(artifact.mimeType).toBe("video/mp4");
     expect(analyze.sourceRef.startsWith("jobs/")).toBe(true);
     expect(render.outputRef.startsWith("jobs/")).toBe(true);
     expect(taskStatus.error?.retryable).toBe(true);
+    expect(taskStatusInProgress.stage).toBe("transcribing");
+    expect(taskStatusReady.stage).toBe("ready_for_review");
+    expect(mlHealth.service).toBe("ml-service");
+    expect(mlHealth.components.workspace).toBe(true);
   });
 
   test("errors and Quran metadata", () => {

@@ -1,4 +1,4 @@
-from typing import Optional, Union
+from typing import Dict, Literal, Optional, Union
 
 from pydantic import Field
 
@@ -24,3 +24,11 @@ class MlTaskStatus(AppBaseModel):
     stage: Union[JobStatus, ExportStatus]
     result: Optional[Union[QuranDetectionResult, ExportArtifact]] = None
     error: Optional[JobError] = None
+
+
+class MlHealth(AppBaseModel):
+    """GET /health on the Python ML service."""
+
+    status: Literal["ok", "degraded"]
+    service: Literal["ml-service"] = "ml-service"
+    components: Dict[str, bool]

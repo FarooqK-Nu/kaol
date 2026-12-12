@@ -5,7 +5,7 @@ from .errors import JobError, PublicError
 from .export import ExportArtifact, ExportStatus, RenderExportRequest
 from .job import JobStatus
 from .media import MediaMetadata
-from .ml_task import AnalyzeRequest, MlTaskStatus
+from .ml_task import AnalyzeRequest, MlHealth, MlTaskStatus
 from .quran import AyahSegmentKind, GlyphRun, SurahMeta
 from .timeline import VisualStyleSettings
 
@@ -21,6 +21,7 @@ __all__ = [
     "JobError",
     "JobStatus",
     "MediaMetadata",
+    "MlHealth",
     "MlTaskStatus",
     "PublicError",
     "QuranDetectionResult",

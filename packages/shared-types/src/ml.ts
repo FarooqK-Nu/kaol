@@ -29,3 +29,10 @@ export interface MlTaskStatus {
   result?: QuranDetectionResult | ExportArtifact;
   error?: JobError;
 }
+
+/** GET /health on the Python ML service. */
+export interface MlHealth {
+  status: "ok" | "degraded";
+  service: "ml-service";
+  components: Record<string, boolean>;
+}
