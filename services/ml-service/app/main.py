@@ -1,4 +1,5 @@
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -8,8 +9,16 @@ from fastapi.responses import JSONResponse
 from app.api import analysis_router, health_router
 from app.config import settings
 from app.tasks import TaskRegistry
+from app.vad.silero import get_voice_activity_detector
 
 logger = logging.getLogger(__name__)
+
+
+def _preload_vad() -> None:
+    try:
+        get_voice_activity_detector()
+    except Exception:
+        logger.warning("VAD preload failed; it will be retried on first use")
 
 
 @asynccontextmanager
@@ -19,6 +28,8 @@ async def lifespan(app: FastAPI):
         retention_s=float(settings.ml_task_retention_s),
     )
     app.state.task_registry = registry
+    if settings.vad_preload:
+        threading.Thread(target=_preload_vad, name="vad-preload", daemon=True).start()
     try:
         yield
     finally:
