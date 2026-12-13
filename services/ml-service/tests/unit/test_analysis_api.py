@@ -1,3 +1,4 @@
+from fractions import Fraction
 import threading
 import time
 from pathlib import Path
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.api import get_task_registry
 from app.config import settings
 from app.main import app
+from app.media.ffprobe import ProbeResult
 from app.tasks import TaskRegistry
 
 
@@ -18,6 +20,28 @@ def test_analysis_api_lifecycle(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setattr(settings, "data_dir", str(data_root))
     monkeypatch.setattr(settings, "analysis_stub_stage_delay_ms", 0)
+    monkeypatch.setattr(
+        "app.pipeline.analysis_pipeline.probe_media",
+        lambda _p: ProbeResult(
+            duration_ms=5000,
+            coded_width=1920,
+            coded_height=1080,
+            display_width=1920,
+            display_height=1080,
+            rotation=0,
+            sample_aspect_ratio=Fraction(1, 1),
+            fps=30.0,
+            video_codec="h264",
+            audio_codec="aac",
+            sample_rate=48000,
+            channels=2,
+            has_audio=True,
+        ),
+    )
+    monkeypatch.setattr(
+        "app.pipeline.analysis_pipeline.extract_audio",
+        lambda _src, dst: dst.write_bytes(b"wav"),
+    )
 
     registry = TaskRegistry(max_workers=1)
     app.dependency_overrides[get_task_registry] = lambda: registry
