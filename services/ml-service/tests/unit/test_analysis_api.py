@@ -42,6 +42,12 @@ def test_analysis_api_lifecycle(tmp_path: Path, monkeypatch) -> None:
         "app.pipeline.analysis_pipeline.extract_audio",
         lambda _src, dst: dst.write_bytes(b"wav"),
     )
+    monkeypatch.setattr(
+        "app.pipeline.analysis_pipeline.get_voice_activity_detector", lambda: object()
+    )
+    monkeypatch.setattr(
+        "app.pipeline.analysis_pipeline.detect_speech_regions", lambda *_a, **_k: []
+    )
 
     registry = TaskRegistry(max_workers=1)
     app.dependency_overrides[get_task_registry] = lambda: registry

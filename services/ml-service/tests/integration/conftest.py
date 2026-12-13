@@ -121,3 +121,7 @@ def generated_media(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]
         "sample_mkv": sample_mkv,
         "sample_webm": sample_webm,
     }
+
+
+def pytest_configure(config) -> None:
+    config.addinivalue_line("markers", "slow: opt-in tests that load real models (RUN_SLOW_TESTS=1)")

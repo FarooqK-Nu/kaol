@@ -1,3 +1,4 @@
+import logging
 import subprocess
 import time
 from dataclasses import dataclass
@@ -16,6 +17,16 @@ from app.schemas import (
     QuranDetectionResult,
 )
 from app.tasks import StageReporter
+from app.vad import (
+    SpeechRegion,
+    VadConfig,
+    VadInferenceError,
+    VadModelUnavailableError,
+    detect_speech_regions,
+)
+from app.vad.silero import get_voice_activity_detector
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -25,6 +36,7 @@ class AnalysisContext:
     surah_hint: Optional[int]
     media: Optional[MediaMetadata] = None
     audio_path: Optional[Path] = None
+    speech_regions: Optional[List[SpeechRegion]] = None
 
 
 AnalysisStep = Tuple[JobStatus, Callable[[AnalysisContext], None]]
@@ -104,12 +116,52 @@ def extract_audio_step(ctx: AnalysisContext) -> None:
     ctx.audio_path = target
 
 
+def detect_speech_step(ctx: AnalysisContext) -> None:
+    """Runs VAD on audio.wav and sets ctx.speech_regions."""
+    if ctx.audio_path is None:
+        raise media_error(
+            code="VAD_FAILED",
+            message="Speech detection failed.",
+            stage=JobStatus.DETECTING_SPEECH,
+            retryable=False,
+        )
+    try:
+        detector = get_voice_activity_detector()
+        ctx.speech_regions = detect_speech_regions(
+            ctx.audio_path, detector, VadConfig.from_settings(settings)
+        )
+    except VadModelUnavailableError as exc:
+        raise media_error(
+            code="VAD_UNAVAILABLE",
+            message="Speech detection model is unavailable.",
+            stage=JobStatus.DETECTING_SPEECH,
+            retryable=False,
+        ) from exc
+    except VadInferenceError as exc:
+        logger.error("VAD failed for %s: %s", ctx.job_id, exc)
+        raise media_error(
+            code="VAD_FAILED",
+            message="Speech detection failed.",
+            stage=JobStatus.DETECTING_SPEECH,
+            retryable=False,
+        ) from exc
+
+    regions = ctx.speech_regions
+    logger.info(
+        "VAD %s: %d regions, %d ms speech, longest %d ms",
+        ctx.job_id,
+        len(regions),
+        sum(r.duration_ms for r in regions),
+        max((r.duration_ms for r in regions), default=0),
+    )
+
+
 def build_analysis_steps(stage_delay_s: float = 0.0) -> List[AnalysisStep]:
     """Returns the ordered analysis pipeline stages."""
     return [
         (JobStatus.VALIDATING_MEDIA, validate_media_step),
         (JobStatus.EXTRACTING_AUDIO, extract_audio_step),
-        (JobStatus.DETECTING_SPEECH, lambda _ctx: _sleep_delay(stage_delay_s)),
+        (JobStatus.DETECTING_SPEECH, detect_speech_step),
         (JobStatus.TRANSCRIBING, lambda _ctx: _sleep_delay(stage_delay_s)),
         (JobStatus.MATCHING_AYAHS, lambda _ctx: _sleep_delay(stage_delay_s)),
     ]
@@ -140,7 +192,7 @@ def run_analysis(
         media=ctx.media,
         segments=[],
         diagnostics=DetectionDiagnostics(
-            speech_region_count=0,
+            speech_region_count=len(ctx.speech_regions or []),
             unmatched_region_count=0,
             low_confidence_segment_ids=[],
         ),
