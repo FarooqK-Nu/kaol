@@ -1,13 +1,16 @@
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from app.config import settings
-from app.errors import PipelineError
+from app.media.ffmpeg import AudioExtractionError, extract_audio
+from app.media.ffprobe import MediaProbeError, MediaToolUnavailableError, probe_media
+from app.media.validator import media_error, to_media_metadata, validate_probe
+from app.media.workspace import AUDIO_FILENAME
 from app.schemas import (
     DetectionDiagnostics,
-    JobError,
     JobStatus,
     MediaMetadata,
     QuranDetectionResult,
@@ -21,6 +24,7 @@ class AnalysisContext:
     source_path: Path
     surah_hint: Optional[int]
     media: Optional[MediaMetadata] = None
+    audio_path: Optional[Path] = None
 
 
 AnalysisStep = Tuple[JobStatus, Callable[[AnalysisContext], None]]
@@ -31,35 +35,80 @@ def _sleep_delay(delay_s: float) -> None:
         time.sleep(delay_s)
 
 
-def _stub_validate_media(ctx: AnalysisContext, delay_s: float) -> None:
+def validate_media_step(ctx: AnalysisContext) -> None:
+    """Probes source media with ffprobe, validates constraints, and populates ctx.media."""
     if not ctx.source_path.is_file():
-        raise PipelineError(
-            JobError(
-                code="SOURCE_MEDIA_MISSING",
-                message="Source media file was not found.",
-                stage=JobStatus.VALIDATING_MEDIA,
-                retryable=False,
-            )
+        raise media_error(
+            code="SOURCE_MEDIA_MISSING",
+            message="Source media file was not found.",
+            stage=JobStatus.VALIDATING_MEDIA,
+            retryable=False,
         )
-    _sleep_delay(delay_s)
-    ctx.media = MediaMetadata(
-        duration_ms=0,
-        width=1920,
-        height=1080,
-        fps=30.0,
-        container="mp4",
-        video_codec="h264",
-        audio_codec="aac",
-        sample_rate=44100,
-        channels=2,
-    )
+
+    try:
+        probe = probe_media(ctx.source_path)
+    except MediaToolUnavailableError as exc:
+        raise media_error(
+            code="FFMPEG_UNAVAILABLE",
+            message="Media inspection tool is unavailable.",
+            stage=JobStatus.VALIDATING_MEDIA,
+            retryable=False,
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise media_error(
+            code="UNSUPPORTED_MEDIA",
+            message="Media inspection timed out.",
+            stage=JobStatus.VALIDATING_MEDIA,
+            retryable=True,
+        ) from exc
+    except MediaProbeError as exc:
+        raise media_error(
+            code="UNSUPPORTED_MEDIA",
+            message="Media file could not be read or is unsupported.",
+            stage=JobStatus.VALIDATING_MEDIA,
+            retryable=False,
+        ) from exc
+
+    validate_probe(probe)
+    container = ctx.source_path.suffix.lstrip(".").lower() or "unknown"
+    ctx.media = to_media_metadata(probe, container)
+
+
+def extract_audio_step(ctx: AnalysisContext) -> None:
+    """Extracts a 16 kHz mono PCM WAV into the job directory and sets ctx.audio_path."""
+    target = ctx.source_path.parent / AUDIO_FILENAME
+    try:
+        extract_audio(ctx.source_path, target)
+    except MediaToolUnavailableError as exc:
+        raise media_error(
+            code="FFMPEG_UNAVAILABLE",
+            message="Audio extraction tool is unavailable.",
+            stage=JobStatus.EXTRACTING_AUDIO,
+            retryable=False,
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise media_error(
+            code="AUDIO_EXTRACTION_FAILED",
+            message="Audio extraction timed out.",
+            stage=JobStatus.EXTRACTING_AUDIO,
+            retryable=True,
+        ) from exc
+    except AudioExtractionError as exc:
+        raise media_error(
+            code="AUDIO_EXTRACTION_FAILED",
+            message="Audio extraction failed.",
+            stage=JobStatus.EXTRACTING_AUDIO,
+            retryable=False,
+        ) from exc
+
+    ctx.audio_path = target
 
 
 def build_analysis_steps(stage_delay_s: float = 0.0) -> List[AnalysisStep]:
     """Returns the ordered analysis pipeline stages."""
     return [
-        (JobStatus.VALIDATING_MEDIA, lambda ctx: _stub_validate_media(ctx, stage_delay_s)),
-        (JobStatus.EXTRACTING_AUDIO, lambda _ctx: _sleep_delay(stage_delay_s)),
+        (JobStatus.VALIDATING_MEDIA, validate_media_step),
+        (JobStatus.EXTRACTING_AUDIO, extract_audio_step),
         (JobStatus.DETECTING_SPEECH, lambda _ctx: _sleep_delay(stage_delay_s)),
         (JobStatus.TRANSCRIBING, lambda _ctx: _sleep_delay(stage_delay_s)),
         (JobStatus.MATCHING_AYAHS, lambda _ctx: _sleep_delay(stage_delay_s)),
