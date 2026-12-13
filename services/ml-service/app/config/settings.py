@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     analysis_max_workers: int = 1
     analysis_stub_stage_delay_ms: int = 300
     ml_task_retention_s: int = 3600
+    ffmpeg_path: str = "ffmpeg"
+    ffprobe_path: str = "ffprobe"
+    max_media_duration_ms: int = 1_800_000
+    ffprobe_timeout_s: int = 30
+    audio_extraction_timeout_s: int = 600
 
     model_config = SettingsConfigDict(
         env_file=str(REPO_ROOT / ".env"),
