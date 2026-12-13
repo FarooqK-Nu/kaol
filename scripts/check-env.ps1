@@ -38,6 +38,33 @@ if (Test-Path "data/quran/build/ayahs.json") {
     Write-Host "[WARN] Quran data not built - run .\scripts\setup-quran-data.ps1" -ForegroundColor Yellow
 }
 
+# 3d. FFmpeg & ffprobe
+try {
+    $ffmpegOut = ffmpeg -version 2>$null
+    $ffmpegOk = ($LASTEXITCODE -eq 0)
+    $ffmpegVer = ($ffmpegOut | Select-Object -First 1)
+    if ($ffmpegOk -and $ffmpegVer) {
+        Write-Host "[OK] FFmpeg: $ffmpegVer" -ForegroundColor Green
+    } else {
+        Write-Host "[FAIL] ffmpeg not found on PATH!" -ForegroundColor Red
+    }
+} catch {
+    Write-Host "[FAIL] ffmpeg not found on PATH!" -ForegroundColor Red
+}
+
+try {
+    $ffprobeOut = ffprobe -version 2>$null
+    $ffprobeOk = ($LASTEXITCODE -eq 0)
+    $ffprobeVer = ($ffprobeOut | Select-Object -First 1)
+    if ($ffprobeOk -and $ffprobeVer) {
+        Write-Host "[OK] ffprobe: $ffprobeVer" -ForegroundColor Green
+    } else {
+        Write-Host "[FAIL] ffprobe not found on PATH!" -ForegroundColor Red
+    }
+} catch {
+    Write-Host "[FAIL] ffprobe not found on PATH!" -ForegroundColor Red
+}
+
 # 4. Docker & Containers
 try {
     $dockerVer = docker --version
